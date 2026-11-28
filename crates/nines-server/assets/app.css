@@ -191,7 +191,7 @@ p { margin: 0; }
 .nav-label:first-child { padding-top: 0; }
 .sidebar-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 6px 0 10px; border-top: 1px solid var(--line); }
 .who { color: var(--muted); }
-.content { padding: 28px 36px 48px; max-width: 1240px; width: 100%; }
+.content { padding: 28px 36px 48px; width: 100%; min-width: 0; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
 .page-head .label { display: block; margin-bottom: 6px; }
 .title-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
