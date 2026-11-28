@@ -17,6 +17,7 @@ pub fn tr(lang: &str, key: &str) -> &'static str {
         "up" => "Operational", "Opérationnel";
         "down" => "Down", "Hors service";
         "warn" => "Degraded", "Dégradé";
+        "degraded" => "Degraded", "Dégradé";
         "maintenance" => "Maintenance", "Maintenance";
         "unknown" => "Pending", "En attente";
         "none" => "Pending", "En attente";

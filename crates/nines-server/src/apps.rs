@@ -3,7 +3,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::MySqlPool;
 
-use crate::auth::{Editor, Viewer};
+use crate::auth::{Editor, Viewer, level, token_hash};
+use crate::monitors::{self, Config};
 use crate::error::{ApiError, ApiResult};
 
 // ---------- Groupes ----------
@@ -126,6 +127,13 @@ pub struct App {
     pub timeout_seconds: u32,
     pub alert_after: u8,
     pub auto_incident: String,
+    #[serde(skip)]
+    pub config_blob: Option<String>,
+    pub retries: u8,
+    pub degraded_ms: u32,
+    pub last_push_at: Option<DateTime<Utc>>,
+    pub cert_expires_at: Option<DateTime<Utc>>,
+    pub dns_last: Option<String>,
     pub status: String,
     pub last_checked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -138,11 +146,25 @@ macro_rules! app_select {
         concat!(
             "SELECT id, group_id, name, public_name, description, public, enabled, CAST(check_type AS CHAR) AS check_type, url,
              expected_status, interval_seconds, timeout_seconds, alert_after,
-             CAST(auto_incident AS CHAR) AS auto_incident, CAST(status AS CHAR) AS status,
+             CAST(auto_incident AS CHAR) AS auto_incident, config AS config_blob, retries, degraded_ms,
+             last_push_at, cert_expires_at, dns_last, CAST(status AS CHAR) AS status,
              last_checked_at, created_at, updated_at FROM apps ",
             $tail
         )
     };
+}
+
+impl App {
+    pub fn config(&self) -> Config {
+        monitors::decrypt(self.config_blob.as_deref())
+    }
+}
+
+/// Vue API : l'app et sa config (secret d'auth masqué, token de push réservé aux éditeurs).
+fn api_json(app: &App, role: &str) -> serde_json::Value {
+    let mut v = serde_json::to_value(app).unwrap_or_default();
+    v["config"] = serde_json::to_value(app.config().redacted(level(role) < 2)).unwrap_or_default();
+    v
 }
 
 /// Champs éditables d'une app, validés avant chaque écriture.
@@ -153,16 +175,21 @@ pub struct AppFields {
     pub description: Option<String>,
     pub public: bool,
     pub enabled: bool,
+    pub check_type: String,
     pub url: String,
+    pub config: Config,
     pub expected_status: u16,
     pub interval_seconds: u32,
     pub timeout_seconds: u32,
+    pub retries: u8,
+    pub degraded_ms: u32,
     pub alert_after: u8,
     pub auto_incident: String,
 }
 
 impl AppFields {
-    pub fn validate(mut self) -> ApiResult<Self> {
+    /// `existing` : config actuelle, pour garder les secrets masqués et le token de push.
+    pub fn validate(mut self, existing: Option<&Config>) -> ApiResult<Self> {
         self.name = valid_name(&self.name)?;
         self.public_name = self
             .public_name
@@ -190,12 +217,19 @@ impl AppFields {
                 "description must be at most 255 characters".into(),
             ));
         }
-        self.url = self.url.trim().to_owned();
-        let url = reqwest::Url::parse(&self.url)
-            .map_err(|_| ApiError::BadRequest("invalid url".into()))?;
-        if !matches!(url.scheme(), "http" | "https") || self.url.len() > 2048 {
+        let (target, config) = monitors::validate(
+            &self.check_type,
+            &self.url,
+            std::mem::take(&mut self.config),
+            existing,
+        )?;
+        (self.url, self.config) = (target, config);
+        if self.retries > 5 {
+            return Err(ApiError::BadRequest("retries must be 0 to 5".into()));
+        }
+        if self.degraded_ms > 60_000 {
             return Err(ApiError::BadRequest(
-                "url must be http(s) and at most 2048 characters".into(),
+                "degraded threshold must be at most 60000 ms".into(),
             ));
         }
         if !(100..=599).contains(&self.expected_status) {
@@ -209,7 +243,7 @@ impl AppFields {
             ));
         }
         if !(1..=60).contains(&self.timeout_seconds)
-            || self.timeout_seconds >= self.interval_seconds
+            || (self.check_type != "heartbeat" && self.timeout_seconds >= self.interval_seconds)
         {
             return Err(ApiError::BadRequest(
                 "timeout_seconds must be 1 to 60 and below interval_seconds".into(),
@@ -227,6 +261,12 @@ impl AppFields {
         }
         Ok(self)
     }
+
+    fn push_hash(&self) -> Option<String> {
+        (self.check_type == "heartbeat")
+            .then(|| self.config.push_token.as_deref().map(token_hash))
+            .flatten()
+    }
 }
 
 #[derive(Deserialize)]
@@ -235,7 +275,12 @@ pub struct CreateApp {
     public_name: Option<String>,
     description: Option<String>,
     public: Option<bool>,
+    check_type: Option<String>,
+    #[serde(default)]
     url: String,
+    config: Option<Config>,
+    retries: Option<u8>,
+    degraded_ms: Option<u32>,
     group_id: Option<u64>,
     enabled: Option<bool>,
     expected_status: Option<u16>,
@@ -262,7 +307,11 @@ pub struct PatchApp {
     #[serde(default, deserialize_with = "present_str")]
     description: Option<Option<String>>,
     public: Option<bool>,
+    check_type: Option<String>,
     url: Option<String>,
+    config: Option<Config>,
+    retries: Option<u8>,
+    degraded_ms: Option<u32>,
     #[serde(default, deserialize_with = "present")]
     group_id: Option<Option<u64>>,
     enabled: Option<bool>,
@@ -286,7 +335,7 @@ pub struct AppFilter {
 }
 
 pub async fn list_apps(
-    _: Viewer,
+    Viewer(user): Viewer,
     pool: Data<MySqlPool>,
     q: web::Query<AppFilter>,
 ) -> ApiResult<HttpResponse> {
@@ -296,19 +345,20 @@ pub async fn list_apps(
             .bind(q.group_id)
             .fetch_all(pool.get_ref())
             .await?;
-    Ok(HttpResponse::Ok().json(apps))
+    Ok(HttpResponse::Ok().json(apps.iter().map(|a| api_json(a, &user.role)).collect::<Vec<_>>()))
 }
 
 pub async fn get_app(
-    _: Viewer,
+    Viewer(user): Viewer,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> ApiResult<HttpResponse> {
-    Ok(HttpResponse::Ok().json(fetch_app(pool.get_ref(), id.into_inner()).await?))
+    let app = fetch_app(pool.get_ref(), id.into_inner()).await?;
+    Ok(HttpResponse::Ok().json(api_json(&app, &user.role)))
 }
 
 pub async fn create_app(
-    _: Editor,
+    Editor(user): Editor,
     pool: Data<MySqlPool>,
     body: web::Json<CreateApp>,
 ) -> ApiResult<HttpResponse> {
@@ -320,23 +370,29 @@ pub async fn create_app(
         description: b.description,
         public: b.public.unwrap_or(true),
         enabled: b.enabled.unwrap_or(true),
+        check_type: b.check_type.unwrap_or_else(|| "http".into()),
         url: b.url,
+        config: b.config.unwrap_or_default(),
         expected_status: b.expected_status.unwrap_or(200),
         interval_seconds: b.interval_seconds.unwrap_or(60),
         timeout_seconds: b.timeout_seconds.unwrap_or(10),
+        retries: b.retries.unwrap_or(0),
+        degraded_ms: b.degraded_ms.unwrap_or(0),
         alert_after: b.alert_after.unwrap_or(2),
         auto_incident: b.auto_incident.unwrap_or_else(|| "off".into()),
     }
-    .validate()?;
+    .validate(None)?;
     let id = insert_app(pool.get_ref(), &f).await?;
-    Ok(HttpResponse::Created().json(fetch_app(pool.get_ref(), id).await?))
+    let app = fetch_app(pool.get_ref(), id).await?;
+    Ok(HttpResponse::Created().json(api_json(&app, &user.role)))
 }
 
-pub async fn insert_app(pool: &MySqlPool, f: &AppFields) -> ApiResult<u64> {
+pub async fn insert_app(pool: impl sqlx::MySqlExecutor<'_>, f: &AppFields) -> ApiResult<u64> {
     let res = sqlx::query(
-        "INSERT INTO apps (group_id, name, public_name, description, public, enabled, url, expected_status,
-                           interval_seconds, timeout_seconds, alert_after, auto_incident)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO apps (group_id, name, public_name, description, public, enabled, check_type, url, config,
+                           push_token_hash, expected_status, interval_seconds, timeout_seconds, retries, degraded_ms,
+                           alert_after, auto_incident)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(f.group_id)
     .bind(&f.name)
@@ -344,10 +400,15 @@ pub async fn insert_app(pool: &MySqlPool, f: &AppFields) -> ApiResult<u64> {
     .bind(&f.description)
     .bind(f.public)
     .bind(f.enabled)
+    .bind(&f.check_type)
     .bind(&f.url)
+    .bind(monitors::encrypt(&f.config))
+    .bind(f.push_hash())
     .bind(f.expected_status)
     .bind(f.interval_seconds)
     .bind(f.timeout_seconds)
+    .bind(f.retries)
+    .bind(f.degraded_ms)
     .bind(f.alert_after)
     .bind(&f.auto_incident)
     .execute(pool)
@@ -358,8 +419,9 @@ pub async fn insert_app(pool: &MySqlPool, f: &AppFields) -> ApiResult<u64> {
 /// next_check_at = maintenant : la nouvelle config est vérifiée tout de suite.
 pub async fn save_app(pool: &MySqlPool, id: u64, f: &AppFields) -> ApiResult<()> {
     sqlx::query(
-        "UPDATE apps SET group_id = ?, name = ?, public_name = ?, description = ?, public = ?, enabled = ?, url = ?, expected_status = ?,
-         interval_seconds = ?, timeout_seconds = ?, alert_after = ?, auto_incident = ?, next_check_at = NOW(3) WHERE id = ?",
+        "UPDATE apps SET group_id = ?, name = ?, public_name = ?, description = ?, public = ?, enabled = ?, check_type = ?, url = ?,
+         config = ?, push_token_hash = ?, expected_status = ?, interval_seconds = ?, timeout_seconds = ?, retries = ?, degraded_ms = ?,
+         alert_after = ?, auto_incident = ?, dns_last = NULL, cert_expires_at = NULL, next_check_at = NOW(3) WHERE id = ?",
     )
     .bind(f.group_id)
     .bind(&f.name)
@@ -367,10 +429,15 @@ pub async fn save_app(pool: &MySqlPool, id: u64, f: &AppFields) -> ApiResult<()>
     .bind(&f.description)
     .bind(f.public)
     .bind(f.enabled)
+    .bind(&f.check_type)
     .bind(&f.url)
+    .bind(monitors::encrypt(&f.config))
+    .bind(f.push_hash())
     .bind(f.expected_status)
     .bind(f.interval_seconds)
     .bind(f.timeout_seconds)
+    .bind(f.retries)
+    .bind(f.degraded_ms)
     .bind(f.alert_after)
     .bind(&f.auto_incident)
     .bind(id)
@@ -391,7 +458,7 @@ pub async fn remove_app(pool: &MySqlPool, id: u64) -> ApiResult<()> {
 }
 
 pub async fn update_app(
-    _: Editor,
+    Editor(user): Editor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
     body: web::Json<PatchApp>,
@@ -399,6 +466,7 @@ pub async fn update_app(
     let id = id.into_inner();
     let cur = fetch_app(pool.get_ref(), id).await?;
     let p = body.into_inner();
+    let existing = cur.config();
     let f = AppFields {
         group_id: p.group_id.unwrap_or(cur.group_id),
         name: p.name.unwrap_or(cur.name),
@@ -406,16 +474,21 @@ pub async fn update_app(
         description: p.description.unwrap_or(cur.description),
         public: p.public.unwrap_or(cur.public),
         enabled: p.enabled.unwrap_or(cur.enabled),
+        check_type: p.check_type.unwrap_or(cur.check_type),
         url: p.url.unwrap_or(cur.url),
+        config: p.config.unwrap_or_else(|| existing.clone()),
         expected_status: p.expected_status.unwrap_or(cur.expected_status),
         interval_seconds: p.interval_seconds.unwrap_or(cur.interval_seconds),
         timeout_seconds: p.timeout_seconds.unwrap_or(cur.timeout_seconds),
+        retries: p.retries.unwrap_or(cur.retries),
+        degraded_ms: p.degraded_ms.unwrap_or(cur.degraded_ms),
         alert_after: p.alert_after.unwrap_or(cur.alert_after),
         auto_incident: p.auto_incident.unwrap_or(cur.auto_incident),
     }
-    .validate()?;
+    .validate(Some(&existing))?;
     save_app(pool.get_ref(), id, &f).await?;
-    Ok(HttpResponse::Ok().json(fetch_app(pool.get_ref(), id).await?))
+    let app = fetch_app(pool.get_ref(), id).await?;
+    Ok(HttpResponse::Ok().json(api_json(&app, &user.role)))
 }
 
 pub async fn delete_app(
@@ -442,6 +515,7 @@ pub struct Check {
     status: String,
     http_status: Option<u16>,
     latency_ms: Option<u32>,
+    metric: Option<f64>,
     error: Option<String>,
 }
 
@@ -460,7 +534,7 @@ pub async fn list_checks(
     let id = id.into_inner();
     fetch_app(pool.get_ref(), id).await?;
     let checks: Vec<Check> = sqlx::query_as(
-        "SELECT id, checked_at, CAST(status AS CHAR) AS status, http_status, latency_ms, error
+        "SELECT id, checked_at, CAST(status AS CHAR) AS status, http_status, latency_ms, metric, error
          FROM checks WHERE app_id = ? ORDER BY checked_at DESC LIMIT ?",
     )
     .bind(id)
@@ -468,4 +542,50 @@ pub async fn list_checks(
     .fetch_all(pool.get_ref())
     .await?;
     Ok(HttpResponse::Ok().json(checks))
+}
+
+// ---------- Heartbeat ----------
+
+#[derive(Deserialize)]
+pub struct PushQuery {
+    /// up (défaut) ou down.
+    status: Option<String>,
+    msg: Option<String>,
+    /// Durée du job en ms, affichée comme latence.
+    ping: Option<u32>,
+}
+
+/// GET ou POST /push/{token} : le job signale qu'il tourne. Public, authentifié par le token.
+pub async fn push(
+    pool: Data<MySqlPool>,
+    token: web::Path<String>,
+    q: web::Query<PushQuery>,
+) -> ApiResult<HttpResponse> {
+    let down = match q.status.as_deref().unwrap_or("up") {
+        "up" => false,
+        "down" => true,
+        _ => return Err(ApiError::BadRequest("status must be up or down".into())),
+    };
+    let id: Option<u64> = sqlx::query_scalar(
+        "SELECT id FROM apps WHERE push_token_hash = ? AND check_type = 'heartbeat' AND enabled",
+    )
+    .bind(token_hash(&token))
+    .fetch_optional(pool.get_ref())
+    .await?;
+    let id = id.ok_or(ApiError::NotFound)?;
+    // Un envoi par seconde au plus : chaque push écrit un check.
+    let fresh = sqlx::query(
+        "UPDATE apps SET last_push_at = NOW(3)
+         WHERE id = ? AND (last_push_at IS NULL OR last_push_at < NOW(3) - INTERVAL 1 SECOND)",
+    )
+    .bind(id)
+    .execute(pool.get_ref())
+    .await?;
+    if fresh.rows_affected() == 0 {
+        return Err(ApiError::TooManyRequests);
+    }
+    let msg = q.msg.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned);
+    let out = monitors::pushed(down, msg, q.ping);
+    crate::checker::record(pool.get_ref(), id, &out).await?;
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "ok": true })))
 }

@@ -17,6 +17,19 @@ cp .env.example .env && set -a && . ./.env && set +a && cargo run -p nines-serve
 
 Migrations : `crates/nines-server/migrations/NNNN_nom.sql`, embarquées au build et jouées au démarrage.
 
+## Moniteurs
+
+| Type | Cible | Options |
+|---|---|---|
+| `http` | URL | méthode, en-têtes, body, auth Basic/Bearer, codes acceptés (`200-299, 301, 2xx`), redirections, ignorer TLS, mot-clé présent/absent, regex, valeur JSON (`$.a.b[0]`), alerte certificat |
+| `tls` | `host:port` (443 par défaut) | jours avant expiration (14 par défaut) : dégradé en dessous, panne une fois expiré |
+| `tcp` | `host:port` | le port accepte la connexion |
+| `ping` | hôte | 1 à 10 pings ICMP : perte partielle = dégradé, aucune réponse = panne |
+| `dns` | nom | type d'enregistrement, résolveur, valeurs attendues, dégradé si la réponse change |
+| `heartbeat` | — | le job appelle `GET/POST /push/{token}?status=up\|down&msg=…&ping=ms` ; panne après intervalle + marge sans appel |
+
+Communs : `retries` (0 à 5 relances à 1 s avant de compter une panne) et `degraded_ms` (au-dessus, l'app est **dégradée** : disponible, sans alerte, visible). Les HTTPS suivent aussi l'expiration de leur certificat. Config stockée chiffrée, secrets masqués dans l'API.
+
 ## Alerting & notifications
 
 - **Alertes** : une alerte s'ouvre après `alert_after` échecs consécutifs (2 par défaut, réglable par app). Une seule notification part par changement d'état : une à la panne, une au rétablissement.
@@ -88,6 +101,10 @@ Migrations : `crates/nines-server/migrations/NNNN_nom.sql`, embarquées au build
 | `/account` (mot de passe, 2FA, tokens d'API) | connecté |
 | `/s/{slug}`, `/s/{slug}/incidents`, `/embed`, `/badge/{id}/{status,uptime}.svg`, `/incidents.atom` | public |
 
+## Documentation
+
+Doc complète en anglais dans [`wiki/`](wiki/Home.md), synchronisée vers le wiki GitHub par `.github/workflows/wiki-sync.yml` à chaque push sur `main` (créer une première page du wiki dans l'UI une fois). Spec API : [`openapi.yaml`](openapi.yaml) (OpenAPI 3.1).
+
 ## API
 
 Auth : `POST /api/auth/login` renvoie un `token` (et pose un cookie). Ensuite `Authorization: Bearer <token>`.
@@ -97,15 +114,15 @@ Auth : `POST /api/auth/login` renvoie un `token` (et pose un cookie). Ensuite `A
 | `POST /api/auth/register` | public si `ALLOW_REGISTER=true`, crée un `member` |
 | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` | — |
 | `PUT /api/auth/password` `{current_password, new_password}` | connecté |
-| `GET/POST /api/groups`, `PATCH/DELETE /api/groups/{id}` | admin |
-| `GET/POST /api/apps` (`?group_id=`), `GET/PATCH/DELETE /api/apps/{id}` | admin |
-| `GET /api/apps/{id}/checks?limit=100` | admin |
-| `GET/PUT /api/settings` `{instance_name, tagline, background}` | admin |
-| `GET /api/notification-kinds` (schéma des 20 types) | admin |
-| `GET/POST /api/channels`, `GET/PUT/DELETE /api/channels/{id}`, `POST /api/channels/{id}/test` | admin |
-| `GET /api/alerts?state=active\|resolved&app_id=`, `GET /api/alerts/{id}`, `POST /api/alerts/{id}/ack` | admin |
-| `GET /api/deliveries?channel_id=`, `POST /api/deliveries/{id}/retry` | admin |
-| `GET /api/incidents?state=open\|resolved&app_id=`, `POST /api/incidents` `{title, severity, status, message, public, app_ids}` | admin |
+| `GET/POST /api/groups`, `PATCH/DELETE /api/groups/{id}` | viewer / editor |
+| `GET/POST /api/apps` (`?group_id=`), `GET/PATCH/DELETE /api/apps/{id}` | viewer / editor |
+| `GET /api/apps/{id}/checks?limit=100` | viewer |
+| `GET/PUT /api/settings` `{instance_name, retention_days, remind_every_minutes, sla_target}` | admin |
+| `GET /api/notification-kinds` (schéma des 20 types) | viewer |
+| `GET/POST /api/channels`, `GET/PUT/DELETE /api/channels/{id}`, `POST /api/channels/{id}/test` | viewer / admin |
+| `GET /api/alerts?state=active\|resolved&app_id=`, `GET /api/alerts/{id}`, `POST /api/alerts/{id}/ack` | viewer / editor |
+| `GET /api/deliveries?channel_id=`, `POST /api/deliveries/{id}/retry` | viewer / editor |
+| `GET /api/incidents?state=open\|resolved&app_id=`, `POST /api/incidents` `{title, severity, status, message, public, app_ids}` | viewer / editor |
 | `GET/PATCH/DELETE /api/incidents/{id}`, `POST /api/incidents/{id}/updates` `{status, message}` | editor |
 | `GET/POST /api/maintenances`, `GET/PUT/DELETE /api/maintenances/{id}` | viewer / editor |
 | `GET/POST /api/oncall`, `PUT/DELETE /api/oncall/{id}` | viewer / editor |
@@ -115,5 +132,6 @@ Auth : `POST /api/auth/login` renvoie un `token` (et pose un cookie). Ensuite `A
 | `GET /api/audit?actor=&before=` | admin |
 | `GET/POST /api/backup` | admin |
 | `GET /api/public/status?page=` | public |
+| `GET/POST /push/{token}` (heartbeat) | token de push |
 
 Mot de passe admin perdu : `DELETE FROM users WHERE role='admin'` puis redémarrer, un nouveau est généré dans les logs.

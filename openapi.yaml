@@ -1,0 +1,2224 @@
+openapi: 3.1.0
+info:
+  title: nines API
+  version: 0.1.0
+  license:
+    name: MIT
+    identifier: MIT
+  description: |
+    JSON API of nines, a self-hosted status and uptime platform.
+
+    ## Authentication
+
+    Every `/api` operation except `POST /api/auth/register`, `POST /api/auth/login`,
+    `POST /api/auth/logout` and `GET /api/public/status` needs a credential, sent either as
+    `Authorization: Bearer <token>` or as the `nines_session` cookie. The bearer token can be:
+
+    - a **session token** (64 hex characters) returned by `POST /api/auth/login`, valid 30 days;
+    - a **personal API token** (`nines_` followed by 40 hex characters) created with `POST /api/tokens`.
+
+    API tokens carry a scope: `read` tokens are accepted on `GET`/`HEAD` only (any other
+    method returns `403`), `write` tokens on every method. A token always acts with the
+    current role of its owner.
+
+    ## Roles
+
+    Each operation states its minimum role in `x-min-role` and in its description.
+    Roles are ordered `member` < `viewer` < `editor` < `admin`; a higher role passes every
+    lower requirement. `member` accounts (public registration) can only use the
+    `/api/auth/*` endpoints. `x-min-role: authenticated` means any signed-in user, members included.
+
+    ## Errors
+
+    Every error is a JSON object `{"error": "<message>"}` with the HTTP status of the
+    error class (`400`, `401`, `403`, `404`, `409`, `429`, `500`). Invalid JSON bodies,
+    query strings and path parameters use the same format (`400`, or `404` for a path
+    parameter that does not parse). Unknown `/api` routes return `404 {"error":"not found"}`.
+
+    ## Secrets
+
+    Secret values (channel secrets, HTTP monitor `auth_secret`, heartbeat `push_token` for
+    viewers) are never returned: the API shows `********`. Sending `********` or an empty
+    string back on update keeps the stored value.
+servers:
+  - url: http://localhost:8080
+    description: Local instance (docker compose)
+tags:
+  - name: Auth
+  - name: Groups
+  - name: Apps
+    description: Monitors ("apps") and their check history.
+  - name: Channels
+    description: Notification channels.
+  - name: Alerts
+  - name: Incidents
+  - name: Maintenance
+  - name: On-call
+  - name: Users
+  - name: Tokens
+  - name: Audit
+  - name: Reports
+  - name: Backup
+  - name: Settings
+  - name: Public
+    description: Unauthenticated endpoints.
+security:
+  - bearerAuth: []
+  - sessionCookie: []
+
+paths:
+  # ---------------------------------------------------------------- Auth
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Register a member account
+      description: |
+        Public. Only works when the server runs with `ALLOW_REGISTER=true` (`403` otherwise).
+        Always creates a `member` account. The email is trimmed and lower-cased.
+      security: []
+      x-min-role: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: Account created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegisterResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Sign in
+      description: |
+        Public. Returns a session token (also set as the `nines_session` cookie, 30 days).
+        If the account has 2FA enabled, `totp` is required; without it the call returns
+        `400 {"error":"totp code required"}`.
+
+        Brute-force protection: after 10 failed attempts from one IP in 15 minutes, the IP
+        receives `429` until the window ends. A TOTP challenge accepts 5 wrong codes.
+      security: []
+      x-min-role: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Signed in.
+          headers:
+            Set-Cookie:
+              description: '`nines_session=<token>; Path=/; HttpOnly; SameSite=Strict; Secure` (Secure unless `COOKIE_SECURE=false`), Max-Age 30 days.'
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Sign out
+      description: Deletes the session of the request (if any) and clears the cookie. Always `204`.
+      security: []
+      x-min-role: public
+      responses:
+        '204': { description: Signed out. }
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      operationId: me
+      summary: Current user
+      x-min-role: authenticated
+      responses:
+        '200':
+          description: The signed-in user.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthUser' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/auth/password:
+    put:
+      tags: [Auth]
+      operationId: changePassword
+      summary: Change own password
+      description: |
+        Requires the current password. The new one must be 12 to 256 characters.
+        All other sessions of the user are revoked; the current one stays valid.
+      x-min-role: authenticated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordChange' }
+      responses:
+        '204': { description: Password changed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- Groups
+  /api/groups:
+    get:
+      tags: [Groups]
+      operationId: listGroups
+      summary: List groups
+      description: 'Minimum role: viewer. Sorted by name.'
+      x-min-role: viewer
+      responses:
+        '200':
+          description: Groups.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Group' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Groups]
+      operationId: createGroup
+      summary: Create a group
+      description: 'Minimum role: editor. Names are unique.'
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupInput' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Group' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/groups/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Groups]
+      operationId: renameGroup
+      summary: Rename a group
+      description: 'Minimum role: editor.'
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupInput' }
+      responses:
+        '200':
+          description: Renamed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Group' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Groups]
+      operationId: deleteGroup
+      summary: Delete a group
+      description: 'Minimum role: editor. Apps of the group are kept, without a group.'
+      x-min-role: editor
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- Apps
+  /api/apps:
+    get:
+      tags: [Apps]
+      operationId: listApps
+      summary: List apps (monitors)
+      description: |
+        Minimum role: viewer. Sorted by name. For viewers, a heartbeat `config.push_token`
+        is masked as `********`; editors and admins see it.
+      x-min-role: viewer
+      parameters:
+        - name: group_id
+          in: query
+          description: Only apps of this group.
+          schema: { type: integer, format: int64, minimum: 0 }
+      responses:
+        '200':
+          description: Apps.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/App' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Apps]
+      operationId: createApp
+      summary: Create an app (monitor)
+      description: |
+        Minimum role: editor. The first check runs within about 2 seconds.
+        For `heartbeat`, the server generates `config.push_token` (any value sent is ignored)
+        and the target `url` is stored empty.
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppCreate' }
+            examples:
+              http:
+                value:
+                  name: API
+                  url: https://api.example.com/health
+                  config: { accepted: 2xx, json_path: $.status, json_expected: ok }
+                  degraded_ms: 800
+                  retries: 1
+              heartbeat:
+                value:
+                  name: Nightly backup
+                  check_type: heartbeat
+                  interval_seconds: 86400
+                  timeout_seconds: 10
+                  config: { grace_seconds: 1800 }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/App' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/apps/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Apps]
+      operationId: getApp
+      summary: Get an app
+      description: 'Minimum role: viewer. Same masking rules as the list.'
+      x-min-role: viewer
+      responses:
+        '200':
+          description: The app.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/App' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Apps]
+      operationId: updateApp
+      summary: Update an app
+      description: |
+        Minimum role: editor. Absent fields are unchanged. `group_id`, `public_name` and
+        `description` accept `null` to clear them. `config`, when present, replaces the whole
+        config object (send `auth_secret: "********"` or `""` to keep the stored secret);
+        the heartbeat push token is always kept. Every update reschedules the next check
+        immediately and clears the stored certificate expiry and last DNS answer.
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppPatch' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/App' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Apps]
+      operationId: deleteApp
+      summary: Delete an app
+      description: 'Minimum role: editor. Deletes its checks, alerts and deliveries too.'
+      x-min-role: editor
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/apps/{id}/checks:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Apps]
+      operationId: listChecks
+      summary: Recent checks of an app
+      description: 'Minimum role: viewer. Newest first. Only raw checks still inside the retention window.'
+      x-min-role: viewer
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Checks.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Check' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- Channels
+  /api/notification-kinds:
+    get:
+      tags: [Channels]
+      operationId: listNotificationKinds
+      summary: Catalogue of the 20 channel kinds
+      description: 'Minimum role: viewer. Field schema of every channel kind.'
+      x-min-role: viewer
+      responses:
+        '200':
+          description: Kinds.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NotificationKind' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/channels:
+    get:
+      tags: [Channels]
+      operationId: listChannels
+      summary: List channels
+      description: 'Minimum role: viewer. Secret fields are masked. Sorted by name.'
+      x-min-role: viewer
+      responses:
+        '200':
+          description: Channels.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Channel' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Channels]
+      operationId: createChannel
+      summary: Create a channel
+      description: 'Minimum role: admin. `config` is validated against the kind (see `GET /api/notification-kinds`).'
+      x-min-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChannelInput' }
+            example:
+              name: Ops Slack
+              kind: slack
+              all_apps: true
+              config: { webhook_url: https://hooks.slack.com/services/T000/B000/XXXX }
+              events: [down, up, incident]
+              quiet_start: '22:00'
+              quiet_end: '07:00'
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/channels/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Channels]
+      operationId: getChannel
+      summary: Get a channel
+      description: 'Minimum role: viewer. Secret fields are masked.'
+      x-min-role: viewer
+      responses:
+        '200':
+          description: The channel.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Channels]
+      operationId: updateChannel
+      summary: Replace a channel
+      description: |
+        Minimum role: admin. Full replacement: omitted options fall back to their defaults
+        and omitted `app_ids`/`group_ids` clear the routing. The `kind` cannot change.
+        A secret field that is absent, empty or `********` keeps its stored value.
+      x-min-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChannelInput' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Channels]
+      operationId: deleteChannel
+      summary: Delete a channel
+      description: 'Minimum role: admin. Its delivery log is deleted too.'
+      x-min-role: admin
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/channels/{id}/test:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Channels]
+      operationId: testChannel
+      summary: Send a test notification
+      description: |
+        Minimum role: admin. Sends synchronously (not through the queue), ignoring the
+        channel filters and templates, and records a `test` delivery.
+      x-min-role: admin
+      responses:
+        '200':
+          description: Sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { const: true }
+        '502':
+          description: The provider rejected the message or could not be reached.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, error]
+                properties:
+                  ok: { const: false }
+                  error: { type: string, examples: ['HTTP 404: no_service'] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- Alerts
+  /api/alerts:
+    get:
+      tags: [Alerts]
+      operationId: listAlerts
+      summary: List alerts
+      description: 'Minimum role: viewer. Newest first.'
+      x-min-role: viewer
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [all, active, resolved], default: all }
+        - name: app_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 0 }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Alerts.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Alert' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/alerts/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Alerts]
+      operationId: getAlert
+      summary: Get an alert and its deliveries
+      description: 'Minimum role: viewer. Up to 200 deliveries, newest first.'
+      x-min-role: viewer
+      responses:
+        '200':
+          description: The alert.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [alert, deliveries]
+                properties:
+                  alert: { $ref: '#/components/schemas/Alert' }
+                  deliveries:
+                    type: array
+                    items: { $ref: '#/components/schemas/Delivery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/alerts/{id}/ack:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Alerts]
+      operationId: acknowledgeAlert
+      summary: Acknowledge an alert
+      description: 'Minimum role: editor. Stops escalation and reminders for this alert.'
+      x-min-role: editor
+      responses:
+        '204': { description: Acknowledged. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Already acknowledged.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { error: already acknowledged }
+  /api/deliveries:
+    get:
+      tags: [Alerts]
+      operationId: listDeliveries
+      summary: Notification delivery log
+      description: 'Minimum role: viewer. Newest first. Finished deliveries are purged after 90 days.'
+      x-min-role: viewer
+      parameters:
+        - name: channel_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 0 }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Deliveries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Delivery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/deliveries/{id}/retry:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Alerts]
+      operationId: retryDelivery
+      summary: Retry a delivery now
+      description: |
+        Minimum role: editor. Puts the delivery back to `pending` with its attempt counter
+        reset, whatever its current status. `test` deliveries cannot be retried (`404`).
+      x-min-role: editor
+      responses:
+        '202': { description: Queued. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- Incidents
+  /api/incidents:
+    get:
+      tags: [Incidents]
+      operationId: listIncidents
+      summary: List incidents
+      description: 'Minimum role: viewer. Includes non-public incidents. Newest first.'
+      x-min-role: viewer
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [all, open, resolved], default: all }
+        - name: app_id
+          in: query
+          description: Only incidents affecting this app.
+          schema: { type: integer, format: int64, minimum: 0 }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Incidents.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Incident' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Incidents]
+      operationId: declareIncident
+      summary: Declare an incident
+      description: |
+        Minimum role: editor. Creates a `manual` incident with a first update and notifies
+        the channels that follow an affected app (or all apps) and subscribe to `incident`.
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IncidentCreate' }
+            example:
+              title: Elevated error rate on the API
+              severity: high
+              message: We are investigating increased 5xx responses.
+              app_ids: [3]
+      responses:
+        '201':
+          description: Declared.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IncidentDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/incidents/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Incidents]
+      operationId: getIncident
+      summary: Get an incident with its updates
+      description: 'Minimum role: viewer.'
+      x-min-role: viewer
+      responses:
+        '200':
+          description: The incident.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IncidentDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Incidents]
+      operationId: editIncident
+      summary: Edit incident metadata
+      description: |
+        Minimum role: editor. Despite the PATCH verb, `title` and `severity` are required and
+        `app_ids` replaces the affected apps (omitting it clears them). Does not change the
+        status (post an update for that) and does not notify.
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IncidentMeta' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IncidentDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Incidents]
+      operationId: deleteIncident
+      summary: Delete an incident
+      description: 'Minimum role: editor.'
+      x-min-role: editor
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/incidents/{id}/updates:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Incidents]
+      operationId: postIncidentUpdate
+      summary: Post an update (resolution step)
+      description: |
+        Minimum role: editor. Sets the incident status. `resolved` stamps `resolved_at`;
+        any other status on a resolved incident reopens it. Manual incidents notify their channels.
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IncidentStepInput' }
+            example: { status: identified, message: A bad deploy was rolled back. }
+      responses:
+        '201':
+          description: Posted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IncidentDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- Maintenance
+  /api/maintenances:
+    get:
+      tags: [Maintenance]
+      operationId: listMaintenances
+      summary: List maintenance windows
+      description: 'Minimum role: viewer. At most 200. `past` is sorted newest first, others oldest first.'
+      x-min-role: viewer
+      parameters:
+        - name: scope
+          in: query
+          description: '`upcoming` = in progress or future, `past` = ended.'
+          schema: { type: string, enum: [all, upcoming, past], default: all }
+      responses:
+        '200':
+          description: Windows.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Maintenance' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Maintenance]
+      operationId: createMaintenance
+      summary: Schedule a maintenance window
+      description: 'Minimum role: editor.'
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MaintenanceInput' }
+            example:
+              title: Database upgrade
+              message: Short interruptions are expected.
+              starts_at: '2026-12-01T22:00:00Z'
+              ends_at: '2026-12-01T23:30:00Z'
+              app_ids: [1, 2]
+      responses:
+        '201':
+          description: Scheduled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MaintenanceDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/maintenances/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Maintenance]
+      operationId: getMaintenance
+      summary: Get a maintenance window
+      description: 'Minimum role: viewer.'
+      x-min-role: viewer
+      responses:
+        '200':
+          description: The window.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MaintenanceDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Maintenance]
+      operationId: updateMaintenance
+      summary: Replace a maintenance window
+      description: 'Minimum role: editor. Full replacement, including the app list.'
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MaintenanceInput' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MaintenanceDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Maintenance]
+      operationId: deleteMaintenance
+      summary: Delete a maintenance window
+      description: 'Minimum role: editor.'
+      x-min-role: editor
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- On-call
+  /api/oncall:
+    get:
+      tags: [On-call]
+      operationId: listOncall
+      summary: List on-call schedules
+      description: 'Minimum role: viewer. Includes who is on call today and who is next.'
+      x-min-role: viewer
+      responses:
+        '200':
+          description: Schedules.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/OncallSchedule' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [On-call]
+      operationId: createOncall
+      summary: Create an on-call schedule
+      description: 'Minimum role: editor. Schedule names are unique.'
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OncallInput' }
+            example: { name: Primary, rotation_days: 7, starts_on: '2026-12-07', member_ids: [2, 5, 7] }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: integer, format: int64 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/oncall/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [On-call]
+      operationId: updateOncall
+      summary: Replace an on-call schedule
+      description: 'Minimum role: editor. Replaces the member list (order = rotation order).'
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OncallInput' }
+      responses:
+        '204': { description: Updated. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [On-call]
+      operationId: deleteOncall
+      summary: Delete an on-call schedule
+      description: 'Minimum role: editor.'
+      x-min-role: editor
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- Users
+  /api/users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      summary: List users
+      description: 'Minimum role: admin.'
+      x-min-role: admin
+      responses:
+        '200':
+          description: Users, by role then email.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UserInfo' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Users]
+      operationId: createUser
+      summary: Create a user
+      description: 'Minimum role: admin. A random 24-character password is generated and returned once.'
+      x-min-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, password]
+                properties:
+                  id: { type: integer, format: int64 }
+                  password: { type: string, description: Shown only in this response. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Users]
+      operationId: setUserRole
+      summary: Change a user's role
+      description: |
+        Minimum role: admin. The last admin cannot be demoted. All sessions of the user are
+        closed (API tokens are kept and follow the new role).
+      x-min-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/Role' }
+      responses:
+        '204': { description: Role changed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Users]
+      operationId: deleteUser
+      summary: Delete a user
+      description: 'Minimum role: admin. You cannot delete yourself, nor the last admin.'
+      x-min-role: admin
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- Tokens
+  /api/tokens:
+    get:
+      tags: [Tokens]
+      operationId: listTokens
+      summary: List own API tokens
+      description: 'Minimum role: viewer. Only the tokens of the caller; the secret is never shown again.'
+      x-min-role: viewer
+      responses:
+        '200':
+          description: Tokens, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TokenInfo' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Tokens]
+      operationId: createToken
+      summary: Create an API token
+      description: |
+        Minimum role: viewer. Viewers can only create `read` tokens. The token is returned
+        once; only its SHA-256 hash is stored.
+      x-min-role: viewer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token:
+                    type: string
+                    pattern: '^nines_[0-9a-f]{40}$'
+                    examples: [nines_3f9c0d2e7a1b4c5d6e7f8091a2b3c4d5e6f70812]
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/tokens/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      tags: [Tokens]
+      operationId: revokeToken
+      summary: Revoke an API token
+      description: 'Minimum role: viewer. Own tokens only; admins can revoke any token.'
+      x-min-role: viewer
+      responses:
+        '204': { description: Revoked. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- Audit
+  /api/audit:
+    get:
+      tags: [Audit]
+      operationId: listAudit
+      summary: Audit log
+      description: 'Minimum role: admin. Newest first; paginate with `before` = id of the last entry seen.'
+      x-min-role: admin
+      parameters:
+        - name: before
+          in: query
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: actor
+          in: query
+          description: Exact actor (email, or `anonymous`).
+          schema: { type: string }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Entries.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AuditEntry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- Reports
+  /api/reports/sla:
+    get:
+      tags: [Reports]
+      operationId: slaReport
+      summary: Monthly SLA report
+      description: 'Minimum role: viewer. One row per app, for a UTC calendar month.'
+      x-min-role: viewer
+      parameters:
+        - name: month
+          in: query
+          description: '`YYYY-MM`. Defaults to the current month.'
+          schema: { type: string, pattern: '^\d{4}-\d{2}$', examples: ['2026-11'] }
+        - name: format
+          in: query
+          description: '`csv` returns a CSV attachment instead of JSON.'
+          schema: { type: string, enum: [csv] }
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SlaReport' }
+            text/csv:
+              schema:
+                type: string
+                description: 'Header `app,group,uptime_percent,checks,downtime_minutes,alerts,incidents,sla_target,sla_met`.'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- Backup
+  /api/backup:
+    get:
+      tags: [Backup]
+      operationId: exportBackup
+      summary: Export the configuration
+      description: |
+        Minimum role: admin. JSON attachment `nines-backup-YYYYMMDD-HHMM.json`. Contains the
+        configuration, not the history. Channel and monitor configs stay encrypted with
+        `SECRET_KEY`.
+      x-min-role: admin
+      responses:
+        '200':
+          description: Backup file.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Backup' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Backup]
+      operationId: importBackup
+      summary: Import a backup (merge)
+      description: |
+        Minimum role: admin. Merges a backup file: groups, apps, channels and on-call schedules
+        whose name already exists, and status pages whose slug exists, are skipped. Runs in one
+        transaction; an invalid app aborts the whole import. Body limit 20 MB.
+      x-min-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Backup' }
+      responses:
+        '200':
+          description: Import counts per kind (only kinds with at least one creation appear).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [created]
+                properties:
+                  created:
+                    type: object
+                    additionalProperties: { type: integer }
+                    examples: [{ groups: 2, apps: 14, channels: 3 }]
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- Settings
+  /api/settings:
+    get:
+      tags: [Settings]
+      operationId: getSettings
+      summary: Instance settings
+      description: 'Minimum role: viewer.'
+      x-min-role: viewer
+      responses:
+        '200':
+          description: Settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [Settings]
+      operationId: putSettings
+      summary: Replace instance settings
+      description: 'Minimum role: admin. `instance_name` is required; the other fields fall back to their defaults when omitted.'
+      x-min-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Settings' }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  # ---------------------------------------------------------------- Public
+  /api/public/status:
+    get:
+      tags: [Public]
+      operationId: publicStatus
+      summary: Public status summary (JSON)
+      description: |
+        Public, readable from any origin (`Access-Control-Allow-Origin: *`, `Cache-Control: max-age=30`).
+        Without `page`, the page is chosen by the request `Host` (custom domain), else the
+        default page. Only public, enabled apps of that page and its public incidents appear.
+      security: []
+      x-min-role: public
+      parameters:
+        - name: page
+          in: query
+          description: Status page slug.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicStatus' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /push/{token}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        description: The heartbeat app's `config.push_token` (48 hex characters).
+        schema: { type: string }
+      - name: status
+        in: query
+        schema: { type: string, enum: [up, down], default: up }
+      - name: msg
+        in: query
+        description: Stored as the check message (the failure cause when `status=down`). Truncated to 512 characters.
+        schema: { type: string }
+      - name: ping
+        in: query
+        description: Duration of the job in milliseconds, stored as the check latency.
+        schema: { type: integer, minimum: 0, maximum: 4294967295 }
+    get:
+      tags: [Public]
+      operationId: pushHeartbeatGet
+      summary: Heartbeat push
+      description: &pushdesc |
+        Public, authenticated by the token. Records one check for an enabled heartbeat app.
+        At most one push per second per app: a faster push returns `429` and is not recorded.
+        An unknown token, or a disabled or non-heartbeat app, returns `404`.
+      security: []
+      x-min-role: public
+      responses: &pushresponses
+        '200':
+          description: Recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { const: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [Public]
+      operationId: pushHeartbeatPost
+      summary: Heartbeat push
+      description: *pushdesc
+      security: []
+      x-min-role: public
+      responses: *pushresponses
+  /health:
+    get:
+      tags: [Public]
+      operationId: health
+      summary: Liveness and database check
+      security: []
+      x-min-role: public
+      responses:
+        '200':
+          description: Server and database are up.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { const: ok }
+                  db: { const: ok }
+        '503':
+          description: The database does not answer.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { const: degraded }
+                  db: { const: down }
+  /metrics:
+    get:
+      tags: [Public]
+      operationId: metrics
+      summary: Prometheus metrics
+      description: |
+        Disabled (`404`) unless `METRICS_TOKEN` is set to at least 16 characters. Then requires
+        `Authorization: Bearer <METRICS_TOKEN>` (compared in constant time). Session cookies and
+        API tokens are not accepted here.
+      security:
+        - metricsToken: []
+      x-min-role: metrics-token
+      responses:
+        '200':
+          description: Prometheus text exposition format.
+          content:
+            text/plain:
+              schema: { type: string }
+              example: |
+                # HELP nines_app_up 1 if the last check succeeded, 0 if it failed, -1 if unknown or paused.
+                # TYPE nines_app_up gauge
+                nines_app_up{app_id="1",app="API",group="Core"} 1
+        '401': { description: Missing or wrong token (empty body). }
+        '404': { description: Metrics disabled (empty body). }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Either a session token from `POST /api/auth/login` (64 hex characters, 30 days) or an
+        API token `nines_<40 hex>`. API tokens have a scope: `read` (GET/HEAD only) or `write`.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: nines_session
+      description: Session cookie set by `POST /api/auth/login` and the web sign-in. `HttpOnly`, `SameSite=Strict`.
+    metricsToken:
+      type: http
+      scheme: bearer
+      description: The value of the `METRICS_TOKEN` environment variable.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 0 }
+    Limit:
+      name: limit
+      in: query
+      description: Number of items, clamped to 1..1000.
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+
+  responses:
+    BadRequest:
+      description: Invalid input. The message names the problem.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: interval_seconds must be 10 to 86400 }
+    Unauthorized:
+      description: No credential, or an unknown, expired or revoked one.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: authentication required }
+    Forbidden:
+      description: Role too low, or a `read` API token used on a write method.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: forbidden }
+    NotFound:
+      description: Not found.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: not found }
+    Conflict:
+      description: A unique value is already used.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: already exists }
+    TooManyRequests:
+      description: Rate limited.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: 'too many attempts, retry later' }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Id:
+      type: integer
+      format: int64
+      minimum: 0
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339, UTC.
+    NullableTimestamp:
+      type: [string, 'null']
+      format: date-time
+    Role:
+      type: string
+      enum: [admin, editor, viewer, member]
+    Severity:
+      type: string
+      enum: [low, medium, high, critical]
+    IncidentStatus:
+      type: string
+      enum: [investigating, identified, monitoring, resolved]
+
+    # ---- Auth
+    AuthUser:
+      type: object
+      required: [id, email, role]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        email: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string }
+        password: { type: string }
+        totp: { type: string, description: 6-digit code, required when 2FA is enabled. }
+    LoginResponse:
+      type: object
+      required: [token, user]
+      properties:
+        token: { type: string, pattern: '^[0-9a-f]{64}$', description: Session token, usable as a bearer token. }
+        user: { $ref: '#/components/schemas/AuthUser' }
+    RegisterRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, maxLength: 255 }
+        password: { type: string, minLength: 12, maxLength: 256 }
+    RegisterResponse:
+      type: object
+      required: [id, email, role]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        email: { type: string }
+        role: { const: member }
+    PasswordChange:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string }
+        new_password: { type: string, minLength: 12, maxLength: 256 }
+
+    # ---- Groups
+    Group:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    GroupInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128, description: Trimmed. }
+
+    # ---- Apps
+    CheckType:
+      type: string
+      enum: [http, tls, tcp, ping, dns, heartbeat]
+    MonitorConfig:
+      type: object
+      description: |
+        Type-specific options. Every field is optional and each type keeps only its own fields;
+        fields equal to their default are not stored and therefore not returned.
+        Unknown keys are ignored.
+      properties:
+        method:
+          type: string
+          enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
+          default: GET
+          description: http.
+        headers:
+          type: string
+          maxLength: 8192
+          description: 'http. One header per line, `Name: value`.'
+        body:
+          type: string
+          maxLength: 65536
+          description: http. Request body (64 KB max).
+        auth:
+          type: string
+          enum: [none, basic, bearer]
+          default: none
+          description: http.
+        auth_user:
+          type: string
+          description: http, required for `basic`.
+        auth_secret:
+          type: string
+          description: http. Password (basic) or token (bearer). Returned as `********`; send `********` or `""` to keep it.
+        accepted:
+          type: string
+          description: 'http. Accepted status codes: comma-separated codes, ranges and classes, e.g. `200-299, 301` or `2xx`. Empty = the app''s `expected_status`.'
+        follow_redirects:
+          type: boolean
+          default: true
+          description: http. Up to 10 redirects.
+        ignore_tls:
+          type: boolean
+          default: false
+          description: http. Accept invalid certificates (also disables the expiry check).
+        keyword:
+          type: string
+          maxLength: 500
+          description: http. Substring expected in the body (first 1 MB, case-sensitive).
+        keyword_absent:
+          type: boolean
+          default: false
+          description: http. Fail when the keyword is present instead.
+        regex:
+          type: string
+          description: http. Regular expression (Rust `regex` syntax) the body must match.
+        json_path:
+          type: string
+          description: 'http. Simple path such as `$.status` or `$.items[0].state`. Fails if missing or not JSON.'
+        json_expected:
+          type: string
+          description: http. Expected value at `json_path`, compared as text. Empty = only presence is checked.
+        cert_warn_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+          default: 14
+          description: http, tls. Degraded when the certificate expires in fewer days.
+        count:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 3
+          description: ping. Echo requests per check.
+        record_type:
+          type: string
+          enum: [A, AAAA, CNAME, MX, TXT, NS, SOA, CAA, SRV, PTR]
+          default: A
+          description: dns.
+        resolver:
+          type: string
+          description: dns. IP address of the resolver (UDP and TCP, port 53). Empty = system resolver.
+        expected:
+          type: string
+          description: 'dns. Comma-separated values that must all be in the answer (case-insensitive, trailing dot and quotes ignored).'
+        alert_on_change:
+          type: boolean
+          default: false
+          description: dns. Degraded on the check where the answer differs from the previous one.
+        grace_seconds:
+          type: integer
+          minimum: 0
+          maximum: 86400
+          default: 60
+          description: heartbeat. Extra delay after `interval_seconds` before the monitor is down.
+        push_token:
+          type: string
+          readOnly: true
+          description: heartbeat. Generated by the server, kept across edits. Masked for viewers.
+    App:
+      type: object
+      required: [id, name, public, enabled, check_type, url, expected_status, interval_seconds, timeout_seconds,
+                 alert_after, auto_incident, retries, degraded_ms, status, created_at, updated_at, config]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        group_id: { type: [integer, 'null'], format: int64 }
+        name: { type: string }
+        public_name: { type: [string, 'null'], description: Name shown on status pages. }
+        description: { type: [string, 'null'] }
+        public: { type: boolean, description: Shown on status pages and badges. }
+        enabled: { type: boolean, description: false = paused, no checks. }
+        check_type: { $ref: '#/components/schemas/CheckType' }
+        url:
+          type: string
+          description: 'Target: URL (http), `host:port` (tls, tcp), host (ping), domain name (dns), empty (heartbeat).'
+        expected_status: { type: integer, minimum: 100, maximum: 599 }
+        interval_seconds: { type: integer, minimum: 10, maximum: 86400 }
+        timeout_seconds: { type: integer, minimum: 1, maximum: 60 }
+        alert_after: { type: integer, minimum: 1, maximum: 20 }
+        auto_incident:
+          type: string
+          enum: ['off', low, medium, high, critical]
+        retries: { type: integer, minimum: 0, maximum: 5 }
+        degraded_ms: { type: integer, minimum: 0, maximum: 60000, description: 0 = off. }
+        last_push_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        cert_expires_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        dns_last: { type: [string, 'null'], description: Last DNS answer, sorted and comma-joined. }
+        status:
+          type: string
+          enum: [unknown, up, degraded, down]
+        last_checked_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+        config: { $ref: '#/components/schemas/MonitorConfig' }
+    AppCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        public_name: { type: [string, 'null'], maxLength: 128 }
+        description: { type: [string, 'null'], maxLength: 255 }
+        public: { type: boolean, default: true }
+        enabled: { type: boolean, default: true }
+        check_type: { $ref: '#/components/schemas/CheckType', default: http }
+        url: { type: string, default: '', description: Target; see `App.url`. }
+        config: { $ref: '#/components/schemas/MonitorConfig' }
+        group_id: { type: [integer, 'null'], format: int64 }
+        expected_status: { type: integer, minimum: 100, maximum: 599, default: 200 }
+        interval_seconds: { type: integer, minimum: 10, maximum: 86400, default: 60 }
+        timeout_seconds: { type: integer, minimum: 1, maximum: 60, default: 10, description: Must be below `interval_seconds`. }
+        retries: { type: integer, minimum: 0, maximum: 5, default: 0 }
+        degraded_ms: { type: integer, minimum: 0, maximum: 60000, default: 0 }
+        alert_after: { type: integer, minimum: 1, maximum: 20, default: 2 }
+        auto_incident:
+          type: string
+          enum: ['off', low, medium, high, critical]
+          default: 'off'
+    AppPatch:
+      type: object
+      description: Every field optional; same constraints as `AppCreate`.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        public_name: { type: [string, 'null'], maxLength: 128 }
+        description: { type: [string, 'null'], maxLength: 255 }
+        public: { type: boolean }
+        enabled: { type: boolean }
+        check_type: { $ref: '#/components/schemas/CheckType' }
+        url: { type: string }
+        config: { $ref: '#/components/schemas/MonitorConfig' }
+        group_id: { type: [integer, 'null'], format: int64 }
+        expected_status: { type: integer, minimum: 100, maximum: 599 }
+        interval_seconds: { type: integer, minimum: 10, maximum: 86400 }
+        timeout_seconds: { type: integer, minimum: 1, maximum: 60 }
+        retries: { type: integer, minimum: 0, maximum: 5 }
+        degraded_ms: { type: integer, minimum: 0, maximum: 60000 }
+        alert_after: { type: integer, minimum: 1, maximum: 20 }
+        auto_incident:
+          type: string
+          enum: ['off', low, medium, high, critical]
+    Check:
+      type: object
+      required: [id, checked_at, status]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        checked_at: { $ref: '#/components/schemas/Timestamp' }
+        status:
+          type: string
+          enum: [up, degraded, down]
+        http_status: { type: [integer, 'null'] }
+        latency_ms: { type: [integer, 'null'] }
+        metric:
+          type: [number, 'null']
+          description: 'Days until certificate expiry (http, tls; one decimal) or packet loss percent (ping).'
+        error: { type: [string, 'null'], description: Failure or degradation reason (512 characters max). }
+
+    # ---- Channels
+    NotificationKind:
+      type: object
+      required: [key, label, category, description, fields]
+      properties:
+        key: { type: string, examples: [slack] }
+        label: { type: string }
+        category:
+          type: string
+          enum: [Chat, Incident management, Push, Email & SMS, Developer]
+        description: { type: string }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [key, label, type, required, default, help, options]
+            properties:
+              key: { type: string }
+              label: { type: string }
+              type:
+                type: string
+                enum: [text, secret, url, number, select]
+              required: { type: boolean }
+              default: { type: string, description: Empty when none. }
+              help: { type: string }
+              options:
+                type: array
+                items: { type: string }
+                description: Allowed values for `select`, else empty.
+    ChannelEvent:
+      type: string
+      enum: [down, up, reminder, incident]
+    ChannelOptions:
+      type: object
+      properties:
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/ChannelEvent' }
+          default: [down, up, reminder, incident]
+        min_severity:
+          $ref: '#/components/schemas/Severity'
+          default: low
+          description: Minimum severity of incident notifications.
+        escalate_after_minutes:
+          type: integer
+          minimum: 0
+          maximum: 1440
+          default: 0
+          description: '> 0 makes this an escalation channel: it gets the outage only after N minutes without acknowledgement.'
+        quiet_start:
+          type: [string, 'null']
+          pattern: '^\d{2}:\d{2}$'
+          description: UTC `HH:MM`. Set both bounds or none.
+        quiet_end:
+          type: [string, 'null']
+          pattern: '^\d{2}:\d{2}$'
+        title_template:
+          type: [string, 'null']
+          maxLength: 255
+        body_template:
+          type: [string, 'null']
+          maxLength: 4000
+    ChannelInput:
+      allOf:
+        - $ref: '#/components/schemas/ChannelOptions'
+        - type: object
+          required: [name, kind]
+          properties:
+            name: { type: string, minLength: 1, maxLength: 128 }
+            kind:
+              type: string
+              enum: [slack, discord, teams, telegram, mattermost, rocketchat, google_chat, matrix, signal,
+                     pagerduty, opsgenie, grafana_oncall, incident_io, ntfy, gotify, pushover, email, twilio,
+                     webhook, apprise]
+            enabled: { type: boolean, default: true }
+            all_apps: { type: boolean, default: false }
+            config:
+              type: object
+              additionalProperties: { type: string }
+              description: Field values as strings, keyed by the kind's field keys. Unknown keys are dropped.
+            app_ids:
+              type: array
+              items: { type: integer, format: int64 }
+            group_ids:
+              type: array
+              items: { type: integer, format: int64 }
+    Channel:
+      type: object
+      required: [id, name, kind, enabled, all_apps, events, min_severity, escalate_after_minutes, app_ids, group_ids, config, created_at, updated_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        kind: { type: string }
+        enabled: { type: boolean }
+        all_apps: { type: boolean }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/ChannelEvent' }
+        min_severity: { $ref: '#/components/schemas/Severity' }
+        escalate_after_minutes: { type: integer }
+        quiet_start: { type: [string, 'null'] }
+        quiet_end: { type: [string, 'null'] }
+        title_template: { type: [string, 'null'] }
+        body_template: { type: [string, 'null'] }
+        app_ids:
+          type: array
+          items: { type: integer, format: int64 }
+        group_ids:
+          type: array
+          items: { type: integer, format: int64 }
+        config:
+          type: object
+          additionalProperties: { type: string }
+          description: Secret fields are `********`.
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+
+    # ---- Alerts
+    Alert:
+      type: object
+      required: [id, app_id, app_name, started_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        app_id: { $ref: '#/components/schemas/Id' }
+        app_name: { type: string }
+        started_at: { $ref: '#/components/schemas/Timestamp' }
+        resolved_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        cause: { type: [string, 'null'] }
+        acknowledged_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        acknowledged_by: { type: [string, 'null'], description: Email of the user. }
+    Delivery:
+      type: object
+      required: [id, channel_id, channel_name, channel_kind, event, status, attempts, created_at, next_attempt_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        channel_id: { $ref: '#/components/schemas/Id' }
+        channel_name: { type: string }
+        channel_kind: { type: string }
+        alert_id: { type: [integer, 'null'], format: int64 }
+        event:
+          type: string
+          enum: [down, up, reminder, incident, test]
+        status:
+          type: string
+          enum: [pending, sent, failed]
+        attempts: { type: integer }
+        last_error: { type: [string, 'null'] }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        sent_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        next_attempt_at: { $ref: '#/components/schemas/Timestamp' }
+
+    # ---- Incidents
+    Incident:
+      type: object
+      required: [id, title, severity, status, source, public, started_at, updated_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        title: { type: string }
+        severity: { $ref: '#/components/schemas/Severity' }
+        status: { $ref: '#/components/schemas/IncidentStatus' }
+        source:
+          type: string
+          enum: [manual, auto]
+        public: { type: boolean }
+        created_by: { type: [string, 'null'], description: Email; null for automatic incidents. }
+        started_at: { $ref: '#/components/schemas/Timestamp' }
+        resolved_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+    IncidentDetail:
+      type: object
+      required: [incident, apps, steps, alert_ids]
+      properties:
+        incident: { $ref: '#/components/schemas/Incident' }
+        apps:
+          type: array
+          items:
+            type: object
+            required: [id, name, status]
+            properties:
+              id: { $ref: '#/components/schemas/Id' }
+              name: { type: string }
+              status: { type: string, enum: [unknown, up, degraded, down] }
+        steps:
+          type: array
+          description: Newest first.
+          items:
+            type: object
+            required: [id, status, message, created_at]
+            properties:
+              id: { $ref: '#/components/schemas/Id' }
+              status: { $ref: '#/components/schemas/IncidentStatus' }
+              message: { type: string }
+              author: { type: [string, 'null'], description: Email; null for automatic steps. }
+              created_at: { $ref: '#/components/schemas/Timestamp' }
+        alert_ids:
+          type: array
+          items: { type: integer, format: int64 }
+    IncidentCreate:
+      type: object
+      required: [title, severity, message]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        severity: { $ref: '#/components/schemas/Severity' }
+        status:
+          $ref: '#/components/schemas/IncidentStatus'
+          default: investigating
+        message: { type: string, minLength: 1, maxLength: 5000 }
+        public: { type: boolean, default: true }
+        app_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          default: []
+    IncidentMeta:
+      type: object
+      required: [title, severity]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        severity: { $ref: '#/components/schemas/Severity' }
+        public: { type: boolean, default: true }
+        app_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          default: []
+    IncidentStepInput:
+      type: object
+      required: [status, message]
+      properties:
+        status: { $ref: '#/components/schemas/IncidentStatus' }
+        message: { type: string, minLength: 1, maxLength: 5000 }
+
+    # ---- Maintenance
+    Maintenance:
+      type: object
+      required: [id, title, message, starts_at, ends_at, public]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        title: { type: string }
+        message: { type: string }
+        starts_at: { $ref: '#/components/schemas/Timestamp' }
+        ends_at: { $ref: '#/components/schemas/Timestamp' }
+        public: { type: boolean }
+    MaintenanceDetail:
+      type: object
+      required: [maintenance, state, app_ids]
+      properties:
+        maintenance: { $ref: '#/components/schemas/Maintenance' }
+        state:
+          type: string
+          enum: [scheduled, in_progress, completed]
+        app_ids:
+          type: array
+          items: { type: integer, format: int64 }
+    MaintenanceInput:
+      type: object
+      required: [title, starts_at, ends_at, app_ids]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        message: { type: string, maxLength: 5000, default: '' }
+        starts_at: { type: string, format: date-time, description: RFC 3339 with offset. }
+        ends_at: { type: string, format: date-time, description: After `starts_at`, at most 30 days later. }
+        public: { type: boolean, default: true }
+        app_ids:
+          type: array
+          minItems: 1
+          items: { type: integer, format: int64 }
+
+    # ---- On-call
+    OncallSchedule:
+      type: object
+      required: [id, name, rotation_days, starts_on, members]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        rotation_days: { type: integer, minimum: 1, maximum: 90 }
+        starts_on: { type: string, format: date }
+        members:
+          type: array
+          description: Rotation order. Each item is a two-element array `[user_id, email]`.
+          items:
+            type: array
+            prefixItems:
+              - { type: integer, format: int64 }
+              - { type: string }
+            minItems: 2
+            maxItems: 2
+        on_call: { type: [string, 'null'], description: Email of today's on-call member (UTC date). }
+        next: { type: [string, 'null'], description: Email of the next member; null with fewer than 2 members. }
+    OncallInput:
+      type: object
+      required: [name, rotation_days, starts_on]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        rotation_days: { type: integer, minimum: 1, maximum: 90 }
+        starts_on: { type: string, format: date }
+        member_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          default: []
+
+    # ---- Users and tokens
+    UserInfo:
+      type: object
+      required: [id, email, role, totp_enabled, sso, created_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        email: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        totp_enabled: { type: boolean }
+        sso: { type: boolean, description: Linked to an OIDC identity. }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    UserCreate:
+      type: object
+      required: [email, role]
+      properties:
+        email: { type: string, maxLength: 255 }
+        role: { $ref: '#/components/schemas/Role' }
+    TokenInfo:
+      type: object
+      required: [id, name, prefix, scope, created_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        prefix: { type: string, description: First 12 characters of the token, e.g. `nines_3f9c0d`. }
+        scope: { type: string, enum: [read, write] }
+        expires_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        last_used_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    TokenCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128 }
+        scope: { type: string, enum: [read, write], default: read }
+        expires_in_days: { type: integer, minimum: 0, maximum: 3650, default: 0, description: 0 = never expires. }
+
+    # ---- Audit
+    AuditEntry:
+      type: object
+      required: [id, actor, action, target, status, created_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        actor: { type: string, description: Email, or `anonymous`. }
+        action: { type: string, examples: [Created app, Failed sign-in, 'POST /admin/reorder/{what}'] }
+        target: { type: string, description: Request path. }
+        status: { type: integer, description: HTTP status of the response. }
+        ip: { type: [string, 'null'] }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+
+    # ---- Reports
+    SlaReport:
+      type: object
+      required: [month, sla_target, apps]
+      properties:
+        month: { type: string, examples: ['2026-11'] }
+        sla_target: { type: number }
+        apps:
+          type: array
+          items:
+            type: object
+            required: [app_id, app, group, checks, downtime_minutes, alerts, incidents]
+            properties:
+              app_id: { $ref: '#/components/schemas/Id' }
+              app: { type: string }
+              group: { type: string, description: Empty when the app has no group. }
+              uptime: { type: [number, 'null'], description: Percent of non-down checks; null without checks. }
+              checks: { type: integer }
+              downtime_minutes: { type: integer, description: Alert time inside the month. }
+              alerts: { type: integer, description: Alerts started in the month. }
+              incidents: { type: integer, description: Incidents started in the month affecting the app. }
+              met: { type: [boolean, 'null'], description: uptime >= sla_target; null without checks. }
+
+    # ---- Backup
+    Backup:
+      type: object
+      required: [nines_backup]
+      description: Backup file. Only `nines_backup` is mandatory on import; missing sections are skipped.
+      properties:
+        nines_backup: { const: 1 }
+        exported_at: { $ref: '#/components/schemas/Timestamp' }
+        settings:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string }
+              value: { type: string }
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              sort_order: { type: integer }
+              collapsed: { type: boolean }
+        apps:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              public_name: { type: [string, 'null'] }
+              description: { type: [string, 'null'] }
+              public: { type: boolean }
+              sort_order: { type: integer }
+              group: { type: [string, 'null'], description: Group name. }
+              enabled: { type: boolean }
+              check_type: { $ref: '#/components/schemas/CheckType' }
+              url: { type: string }
+              expected_status: { type: integer }
+              interval_seconds: { type: integer }
+              timeout_seconds: { type: integer }
+              alert_after: { type: integer }
+              auto_incident: { type: string }
+              retries: { type: integer }
+              degraded_ms: { type: integer }
+              config_encrypted: { type: [string, 'null'], description: Monitor config encrypted with SECRET_KEY. }
+        channels:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              kind: { type: string }
+              enabled: { type: boolean }
+              all_apps: { type: boolean }
+              options: { $ref: '#/components/schemas/ChannelOptions' }
+              config_encrypted: { type: string }
+              apps:
+                type: array
+                items: { type: string }
+              groups:
+                type: array
+                items: { type: string }
+        status_pages:
+          type: array
+          items:
+            type: object
+            description: Status page fields as stored, plus `apps` (names), `logo_base64` and `logo_type`.
+            additionalProperties: true
+        oncall_schedules:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              rotation_days: { type: integer }
+              starts_on: { type: string, format: date }
+              members:
+                type: array
+                items: { type: string, description: User email. }
+
+    # ---- Settings
+    Settings:
+      type: object
+      required: [instance_name]
+      properties:
+        instance_name: { type: string, minLength: 1, maxLength: 64, description: Shown in the admin and in notifications. }
+        retention_days: { type: integer, minimum: 7, maximum: 3650, default: 30, description: Raw check retention. }
+        remind_every_minutes: { type: integer, minimum: 0, maximum: 1440, default: 0, description: 0 = no reminders. }
+        sla_target: { type: number, minimum: 50, maximum: 100, default: 99.9 }
+
+    # ---- Public
+    PublicStatus:
+      type: object
+      required: [page, status, apps, incidents, updated_at]
+      properties:
+        page:
+          type: object
+          required: [title, slug, url]
+          properties:
+            title: { type: string }
+            slug: { type: string }
+            url: { type: string }
+        status:
+          type: string
+          enum: [operational, partial_outage, major_outage, maintenance, unknown]
+        apps:
+          type: array
+          items:
+            type: object
+            required: [id, name, status]
+            properties:
+              id: { $ref: '#/components/schemas/Id' }
+              name: { type: string, description: Public name, else name. }
+              group: { type: [string, 'null'] }
+              status:
+                type: string
+                enum: [unknown, up, degraded, down, maintenance]
+              uptime_30d: { type: [number, 'null'] }
+        incidents:
+          type: array
+          description: Open public incidents of the page.
+          items:
+            type: object
+            required: [id, title, severity, status, started_at, url]
+            properties:
+              id: { $ref: '#/components/schemas/Id' }
+              title: { type: string }
+              severity: { $ref: '#/components/schemas/Severity' }
+              status: { $ref: '#/components/schemas/IncidentStatus' }
+              started_at: { $ref: '#/components/schemas/Timestamp' }
+              url: { type: string }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }

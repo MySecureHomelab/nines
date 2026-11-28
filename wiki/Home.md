@@ -1,0 +1,61 @@
+# nines
+
+**Self-hosted status pages and uptime monitoring.**
+
+nines checks your services on a schedule, opens an alert when one fails, notifies
+the people who need to know through 20 channel types, tracks incidents from
+declaration to resolution, and publishes one or more public status pages. It is a
+single Rust binary backed by MariaDB.
+
+---
+
+## What it does
+
+| Area | Summary |
+| --- | --- |
+| [Monitors](Monitors) | Six check types: HTTP(S), TLS certificate, TCP port, ping (ICMP), DNS record and heartbeat (push). Per-type options, fast retries, a latency threshold for "degraded". |
+| [Status and uptime](Status-and-Uptime) | Up, degraded, down; uptime as the share of non-failed checks; daily rollups kept forever, raw checks purged after a retention period. |
+| [Alerting](Alerting) | An alert opens after N consecutive failures, notifies once on failure and once on recovery, escalates and repeats reminders until acknowledged. |
+| [Notification channels](Notification-Channels) | Slack, Discord, Teams, Telegram, Mattermost, Rocket.Chat, Google Chat, Matrix, Signal, PagerDuty, Opsgenie, Grafana OnCall, incident.io, ntfy, Gotify, Pushover, Email, Twilio SMS, signed Webhook, Apprise. Routing, filters, quiet hours, templates. |
+| [Incidents](Incidents) | Manual or automatic, four severities, a timeline of updates (Investigating, Identified, Monitoring, Resolved), public or private. |
+| [Maintenance](Maintenance) | Planned windows: checks continue, alerts stay silent, the status page says "Maintenance". |
+| [On-call](On-Call) | Rotations every N days; the current person is added to every notification. |
+| [Status pages](Status-Pages) | Several pages, each with its slug or custom domain, language, branding and app selection. Atom feed, JSON, iframe embed, SVG badges. |
+| [Users and roles](Users-and-Roles) | `admin`, `editor`, `viewer`, `member`. |
+| [Authentication](Authentication) | Sessions, TOTP 2FA, OpenID Connect SSO, personal API tokens with scopes. |
+| [Audit log](Audit-Log) | Every write request, with actor, result and IP. |
+| [SLA reports](SLA-Reports) | Monthly uptime per app against a target, as a page, JSON or CSV. |
+| [Backup and restore](Backup-and-Restore) | JSON export of the configuration, merge import. |
+| [Metrics](Metrics) | Prometheus endpoint. |
+| [API](API) | JSON API for everything above, described by an OpenAPI 3.1 file. |
+
+## Quick start
+
+```bash
+git clone https://github.com/MySecureHomelab/nines.git
+cd nines
+export SECRET_KEY="$(openssl rand -hex 32)"   # keep it: it encrypts stored secrets
+docker compose up -d --build
+docker compose logs server | grep -A1 "Admin account created"
+```
+
+Open <http://localhost:8080/login>, sign in with the email and password printed in
+the log, then change the password from **Account**. See [Installation](Installation)
+for production settings.
+
+## Concepts in one paragraph
+
+An **app** is one monitored target (a URL, a host, a DNS name or a job that pushes
+heartbeats). Apps can belong to a **group**. Each run of a monitor writes a **check**
+(`up`, `degraded` or `down`). Consecutive `down` checks open an **alert**; notifications
+for alerts and incidents are queued as **deliveries** to **channels**. An **incident**
+is the human-facing story of an outage, shown on **status pages**. A **maintenance**
+window mutes alerting for selected apps.
+
+## Pages
+
+- [Installation](Installation) - Docker Compose, environment variables, reverse proxy.
+- [Configuration](Configuration) - instance settings, groups, secrets.
+- [Troubleshooting](Troubleshooting) - common errors and their fix.
+- [Security](Security) - what is protected and how.
+- [Multi-instance](Multi-Instance) - running several servers on one database.

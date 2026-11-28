@@ -21,13 +21,77 @@
     <label class="field"><span>Public name <em class="faint">optional</em></span><span class="input"><input name="public_name" value="{{ f.public_name }}" maxlength="128" placeholder="Shown on status pages instead of the name"></span></label>
     <label class="field"><span>Description <em class="faint">optional</em></span><span class="input"><input name="description" value="{{ f.description }}" maxlength="255" placeholder="One line under the name on status pages"></span></label>
   </div>
-  <label class="field"><span>URL</span><span class="input"><input type="url" name="url" value="{{ f.url }}" maxlength="2048" placeholder="https://example.com/health" required></span>
-    <small class="faint">HTTP GET, redirects are followed.</small></label>
-  <div class="grid-3">
-    <label class="field"><span>Expected status</span><span class="input"><input type="number" name="expected_status" value="{{ f.expected_status }}" min="100" max="599" required></span></label>
-    <label class="field"><span>Interval (s)</span><span class="input"><input type="number" name="interval_seconds" value="{{ f.interval_seconds }}" min="10" max="86400" required></span></label>
-    <label class="field"><span>Timeout (s)</span><span class="input"><input type="number" name="timeout_seconds" value="{{ f.timeout_seconds }}" min="1" max="60" required></span></label>
+  <fieldset class="kinds" data-kinds><legend>Check type</legend>
+    {% for k in kinds %}<label class="kind"><input type="radio" name="check_type" value="{{ k.key }}" data-label="{{ k.target_label }}" data-placeholder="{{ k.target_placeholder }}"{% if f.check_type == k.key.to_string() %} checked{% endif %}><span class="kind-name">{{ k.label }}</span><small class="faint">{{ k.description }}</small></label>{% endfor %}
+  </fieldset>
+  <label class="field" data-for-type="http tls tcp ping dns"><span data-target-label>{{ target_label }}</span><span class="input"><input name="url" value="{{ f.url }}" maxlength="2048" placeholder="{{ target_placeholder }}" data-target></span></label>
+
+  <div class="sub" data-for-type="http">
+    <div class="grid-3">
+      <label class="field"><span>Method</span><span class="input"><select name="method">
+        {% for m in methods %}<option{% if f.method == m.to_string() %} selected{% endif %}>{{ m }}</option>{% endfor %}
+      </select></span></label>
+      <label class="field"><span>Accepted status</span><span class="input"><input name="accepted" value="{{ f.accepted }}" placeholder="{{ f.expected_status }} · or 200-299, 301"></span></label>
+      <label class="field"><span>Expected status</span><span class="input"><input type="number" name="expected_status" value="{{ f.expected_status }}" min="100" max="599"></span>
+        <small class="faint">Used when accepted is empty.</small></label>
+    </div>
+    <details class="more"{% if !f.headers.is_empty() || !f.body.is_empty() || f.auth != "none" %} open{% endif %}><summary>Request: headers, body, auth</summary>
+      <label class="field"><span>Headers <em class="faint">one per line</em></span><textarea name="headers" rows="3" placeholder="Accept: application/json">{{ f.headers }}</textarea></label>
+      <label class="field"><span>Body</span><textarea name="body" rows="3" placeholder='{"ping": true}'>{{ f.body }}</textarea></label>
+      <div class="grid-3">
+        <label class="field"><span>Auth</span><span class="input"><select name="auth">
+          {% for (v, l) in [("none", "None"), ("basic", "Basic"), ("bearer", "Bearer token")] %}<option value="{{ v }}"{% if f.auth == *v %} selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select></span></label>
+        <label class="field"><span>Username</span><span class="input"><input name="auth_user" value="{{ f.auth_user }}" autocomplete="off"></span></label>
+        <label class="field"><span>Password or token</span><span class="input"><input type="password" name="auth_secret" value="{{ f.auth_secret }}" autocomplete="new-password"></span></label>
+      </div>
+    </details>
+    <details class="more"{% if !f.keyword.is_empty() || !f.regex.is_empty() || !f.json_path.is_empty() %} open{% endif %}><summary>Response content</summary>
+      <div class="grid-2">
+        <label class="field"><span>Keyword</span><span class="input"><input name="keyword" value="{{ f.keyword }}" placeholder="ok"></span></label>
+        <label class="check check-pad"><input type="checkbox" name="keyword_absent"{% if f.keyword_absent.is_some() %} checked{% endif %}><span>Fail when the keyword is present</span></label>
+      </div>
+      <label class="field"><span>Regex</span><span class="input"><input name="regex" value="{{ f.regex }}" placeholder="&quot;status&quot;:\s*&quot;(ok|up)&quot;" class="mono"></span></label>
+      <div class="grid-2">
+        <label class="field"><span>JSON path</span><span class="input"><input name="json_path" value="{{ f.json_path }}" placeholder="$.status" class="mono"></span></label>
+        <label class="field"><span>Expected value <em class="faint">empty: must exist</em></span><span class="input"><input name="json_expected" value="{{ f.json_expected }}" placeholder="ok"></span></label>
+      </div>
+    </details>
+    <div class="check-row">
+      <label class="check"><input type="checkbox" name="no_redirects"{% if f.no_redirects.is_some() %} checked{% endif %}><span>Don't follow redirects</span></label>
+      <label class="check"><input type="checkbox" name="ignore_tls"{% if f.ignore_tls.is_some() %} checked{% endif %}><span>Ignore TLS errors</span></label>
+    </div>
   </div>
+
+  <label class="field" data-for-type="http tls"><span>Certificate warning (days)</span><span class="input"><input type="number" name="cert_warn_days" value="{{ f.cert_warn_days }}" min="1" max="365" placeholder="14"></span>
+    <small class="faint">Degraded when the certificate expires sooner, down once expired. HTTPS checks track it automatically.</small></label>
+
+  <label class="field" data-for-type="ping"><span>Pings per check</span><span class="input"><input type="number" name="count" value="{{ f.count }}" min="1" max="10" placeholder="3"></span>
+    <small class="faint">Any loss is degraded, no reply at all is down.</small></label>
+
+  <div class="sub" data-for-type="dns">
+    <div class="grid-2">
+      <label class="field"><span>Record type</span><span class="input"><select name="record_type">
+        {% for t in record_types %}<option{% if f.record_type == t.to_string() %} selected{% endif %}>{{ t }}</option>{% endfor %}
+      </select></span></label>
+      <label class="field"><span>Resolver <em class="faint">optional</em></span><span class="input"><input name="resolver" value="{{ f.resolver }}" placeholder="System · or 1.1.1.1"></span></label>
+    </div>
+    <label class="field"><span>Expected values <em class="faint">comma separated, optional</em></span><span class="input"><input name="expected" value="{{ f.expected }}" placeholder="93.184.215.14"></span></label>
+    <label class="check"><input type="checkbox" name="alert_on_change"{% if f.alert_on_change.is_some() %} checked{% endif %}><span>Mark degraded when the answer changes</span></label>
+  </div>
+
+  <div class="sub" data-for-type="heartbeat">
+    <p class="faint small">Your job calls a private push URL, shown on the app page once created. No call within the interval plus the grace period means down.</p>
+    <label class="field"><span>Grace period (s)</span><span class="input"><input type="number" name="grace_seconds" value="{{ f.grace_seconds }}" min="0" max="86400" placeholder="60"></span></label>
+  </div>
+
+  <div class="grid-3">
+    <label class="field"><span>Interval (s)</span><span class="input"><input type="number" name="interval_seconds" value="{{ f.interval_seconds }}" min="10" max="86400" required></span></label>
+    <label class="field" data-for-type="http tls tcp ping dns"><span>Timeout (s)</span><span class="input"><input type="number" name="timeout_seconds" value="{{ f.timeout_seconds }}" min="1" max="60" required></span></label>
+    <label class="field" data-for-type="http tls tcp ping dns"><span>Retries</span><span class="input"><input type="number" name="retries" value="{{ f.retries }}" min="0" max="5"><span class="faint small">1 s apart</span></span></label>
+  </div>
+  <label class="field" data-for-type="http tls tcp ping dns"><span>Degraded above (ms) <em class="faint">optional</em></span><span class="input"><input type="number" name="degraded_ms" value="{{ f.degraded_ms }}" min="0" max="60000" placeholder="Off"></span>
+    <small class="faint">Slower answers count as degraded: still available, no alert, visible on status pages.</small></label>
   <label class="field"><span>Alert after</span><span class="input"><input type="number" name="alert_after" value="{{ f.alert_after }}" min="1" max="20" required><span class="faint small">consecutive failures</span></span>
     <small class="faint">Filters out one-off blips: notifications go out only after this many failed checks in a row.</small></label>
   <label class="field"><span>Auto-declare incident</span><span class="input"><select name="auto_incident">

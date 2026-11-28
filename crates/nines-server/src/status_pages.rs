@@ -406,7 +406,7 @@ async fn render_status(pool: &MySqlPool, p: StatusPage, base: String) -> PageRes
         avg_latency: pages::latency_label(
             (!lat.is_empty()).then(|| lat.iter().sum::<i64>() / lat.len() as i64),
         ),
-        apps_up: statuses.iter().filter(|s| *s == "up").count(),
+        apps_up: statuses.iter().filter(|s| *s == "up" || *s == "degraded").count(),
         apps_total: apps.len(),
         groups,
         updated: human(now),
@@ -795,6 +795,7 @@ pub async fn badge_svg(
                 (true, _) => ("maintenance", "#2563eb"),
                 (_, "up") => ("up", "#16a34a"),
                 (_, "down") => ("down", "#dc2626"),
+                (_, "degraded") => ("degraded", "#d97706"),
                 _ => ("pending", "#9f9f9f"),
             };
             svg_response(badge("status", value, color))

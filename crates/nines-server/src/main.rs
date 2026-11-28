@@ -21,6 +21,7 @@ mod error;
 mod i18n;
 mod incidents;
 mod maintenance;
+mod monitors;
 mod notify;
 mod oidc;
 mod oncall;
@@ -133,6 +134,8 @@ async fn main() -> std::io::Result<()> {
             .route("/auth/oidc/callback", web::get().to(oidc::callback))
             .route("/login/2fa", web::post().to(pages::login_totp))
             .route("/health", web::get().to(health))
+            .route("/push/{token}", web::get().to(apps::push))
+            .route("/push/{token}", web::post().to(apps::push))
             .route("/assets/{file}", web::get().to(pages::asset))
             .route("/favicon.ico", web::get().to(|| async { HttpResponse::Found().insert_header(("Location", "/assets/logo.svg")).finish() }))
             .route("/login", web::get().to(pages::login_page))

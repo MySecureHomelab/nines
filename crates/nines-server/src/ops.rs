@@ -34,7 +34,7 @@ pub async fn setting_i64(pool: &MySqlPool, key: &str, default: i64) -> i64 {
 pub async fn rollup(pool: &MySqlPool, days: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO check_daily (app_id, day, up, total, latency_sum, latency_count)
-         SELECT app_id, DATE(checked_at), SUM(status = 'up'), COUNT(*), COALESCE(SUM(latency_ms), 0), COUNT(latency_ms)
+         SELECT app_id, DATE(checked_at), SUM(status <> 'down'), COUNT(*), COALESCE(SUM(latency_ms), 0), COUNT(latency_ms)
          FROM checks WHERE checked_at >= UTC_DATE() - INTERVAL ? DAY GROUP BY app_id, DATE(checked_at)
          ON DUPLICATE KEY UPDATE up = VALUES(up), total = VALUES(total),
                                  latency_sum = VALUES(latency_sum), latency_count = VALUES(latency_count)",
@@ -136,7 +136,7 @@ pub async fn metrics(req: HttpRequest, pool: Data<MySqlPool>) -> HttpResponse {
     let rows: Vec<MetricRow> = match sqlx::query_as(
         "SELECT a.id, a.name, g.name AS group_name, CAST(a.status AS CHAR) AS status, a.enabled,
                 (SELECT latency_ms FROM checks c WHERE c.app_id = a.id ORDER BY c.id DESC LIMIT 1) AS latency_ms,
-                CAST(COALESCE((SELECT SUM(status = 'up') FROM checks c WHERE c.app_id = a.id AND c.checked_at >= NOW() - INTERVAL 1 DAY), 0) AS SIGNED) AS up24,
+                CAST(COALESCE((SELECT SUM(status <> 'down') FROM checks c WHERE c.app_id = a.id AND c.checked_at >= NOW() - INTERVAL 1 DAY), 0) AS SIGNED) AS up24,
                 (SELECT COUNT(*) FROM checks c WHERE c.app_id = a.id AND c.checked_at >= NOW() - INTERVAL 1 DAY) AS total24
          FROM apps a LEFT JOIN app_groups g ON g.id = a.group_id ORDER BY a.id",
     )
@@ -159,10 +159,10 @@ pub async fn metrics(req: HttpRequest, pool: Data<MySqlPool>) -> HttpResponse {
     .unwrap_or((0, 0, 0));
 
     let mut out = String::new();
-    out.push_str("# HELP nines_app_up 1 if the last check succeeded, 0 if it failed, -1 if unknown or paused.\n# TYPE nines_app_up gauge\n");
+    out.push_str("# HELP nines_app_up 1 if the last check succeeded (up or degraded), 0 if it failed, -1 if unknown or paused.\n# TYPE nines_app_up gauge\n");
     for r in &rows {
         let v = match (r.enabled, r.status.as_str()) {
-            (true, "up") => 1,
+            (true, "up" | "degraded") => 1,
             (true, "down") => 0,
             _ => -1,
         };
@@ -394,11 +394,16 @@ pub async fn export(pool: &MySqlPool) -> ApiResult<Value> {
         timeout_seconds: u32,
         alert_after: u8,
         auto_incident: String,
+        retries: u8,
+        degraded_ms: u32,
+        /// Chiffrée : comme les canaux, l'import exige la même SECRET_KEY.
+        config_encrypted: Option<String>,
     }
     let apps: Vec<AppRow> = sqlx::query_as(
         "SELECT a.name, a.public_name, a.description, a.public, a.sort_order, g.name AS `group`, a.enabled,
                 CAST(a.check_type AS CHAR) AS check_type, a.url, a.expected_status, a.interval_seconds, a.timeout_seconds,
-                a.alert_after, CAST(a.auto_incident AS CHAR) AS auto_incident
+                a.alert_after, CAST(a.auto_incident AS CHAR) AS auto_incident, a.retries, a.degraded_ms,
+                a.config AS config_encrypted
          FROM apps a LEFT JOIN app_groups g ON g.id = a.group_id ORDER BY a.id",
     )
     .fetch_all(pool)
@@ -482,6 +487,8 @@ pub async fn import(pool: &MySqlPool, data: &Value) -> ApiResult<Value> {
         if exists {
             continue;
         }
+        // Passée comme config existante : le token de push du heartbeat survit à la restauration.
+        let imported = crate::monitors::decrypt(a.get("config_encrypted").and_then(Value::as_str));
         let fields = crate::apps::AppFields {
             group_id: match a.get("group").and_then(Value::as_str) {
                 Some(g) => {
@@ -503,7 +510,11 @@ pub async fn import(pool: &MySqlPool, data: &Value) -> ApiResult<Value> {
                 .map(str::to_owned),
             public: a.get("public").and_then(Value::as_bool).unwrap_or(true),
             enabled: a.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            check_type: a.get("check_type").and_then(Value::as_str).unwrap_or("http").to_owned(),
             url: s(a, "url"),
+            config: imported.clone(),
+            retries: a.get("retries").and_then(Value::as_u64).unwrap_or(0) as u8,
+            degraded_ms: a.get("degraded_ms").and_then(Value::as_u64).unwrap_or(0) as u32,
             expected_status: a
                 .get("expected_status")
                 .and_then(Value::as_u64)
@@ -523,27 +534,13 @@ pub async fn import(pool: &MySqlPool, data: &Value) -> ApiResult<Value> {
                 .unwrap_or("off")
                 .to_owned(),
         }
-        .validate()?;
-        sqlx::query(
-            "INSERT INTO apps (group_id, name, public_name, description, public, sort_order, enabled, url, expected_status,
-                               interval_seconds, timeout_seconds, alert_after, auto_incident)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(fields.group_id)
-        .bind(&fields.name)
-        .bind(&fields.public_name)
-        .bind(&fields.description)
-        .bind(fields.public)
-        .bind(a.get("sort_order").and_then(Value::as_i64).unwrap_or(0))
-        .bind(fields.enabled)
-        .bind(&fields.url)
-        .bind(fields.expected_status)
-        .bind(fields.interval_seconds)
-        .bind(fields.timeout_seconds)
-        .bind(fields.alert_after)
-        .bind(&fields.auto_incident)
-        .execute(&mut *tx)
-        .await?;
+        .validate(Some(&imported))?;
+        let id = crate::apps::insert_app(&mut *tx, &fields).await?;
+        sqlx::query("UPDATE apps SET sort_order = ? WHERE id = ?")
+            .bind(a.get("sort_order").and_then(Value::as_i64).unwrap_or(0))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         count("apps");
     }
     for c in data

@@ -8,7 +8,7 @@
   <div class="min0">
     <a class="back small" href="/admin/apps">{% call ui::icon("back") %}{% endcall %}Apps</a>
     <h1 class="title-row">{{ app.name }} {% call ui::pill(status) %}{% endcall %}</h1>
-    <p class="mono muted small ellipsis"><a href="{{ app.url }}" target="_blank" rel="noopener noreferrer">{{ app.url }}</a> · {{ group }} · {{ app.check_type }}</p>
+    <p class="mono muted small ellipsis">{% if app.check_type == "http" %}<a href="{{ app.url }}" target="_blank" rel="noopener noreferrer">{{ app.url }}</a>{% else if app.check_type == "heartbeat" %}push{% else %}{{ app.url }}{% endif %} · {{ group }} · {{ app.check_type }}{% if app.retries > 0 %} · {{ app.retries }} retries{% endif %}</p>
   </div>
   {% if shell.can_edit %}<div class="actions">
     <a class="btn" href="/admin/incidents/new?app={{ app.id }}">{% call ui::icon("zap") %}{% endcall %}Declare incident</a>
@@ -41,6 +41,19 @@
   </div>
 </section>
 
+{% if let Some(u) = push_url %}
+<section class="panel push-panel">
+  <header class="panel-head"><h2>Push URL</h2><span class="label">GET or POST · keep it private</span></header>
+  <code class="mono push-url">{{ u }}</code>
+  <p class="muted small">Call it at the end of each run, for example <code class="mono">curl -fsS {{ u }}</code>. Add <code class="mono">?status=down&amp;msg=…</code> to report a failure, <code class="mono">&amp;ping=1234</code> for the run time in ms.</p>
+</section>
+{% endif %}
+{% if app.check_type == "http" || app.check_type == "dns" %}{% if app.cert_expires_at.is_some() || app.dns_last.is_some() %}
+<section class="panel notify-row">
+  {% if let Some(d) = cert_days %}<span class="label">Certificate</span><span class="mono small">{{ d }} days left{% if let Some(e) = app.cert_expires_at %} · {{ e.format("%Y-%m-%d") }}{% endif %}</span>{% endif %}
+  {% if let Some(dn) = app.dns_last %}<span class="label">Answer</span><span class="mono small ellipsis">{{ dn }}</span>{% endif %}
+</section>
+{% endif %}{% endif %}
 <section class="panel notify-row">
   <span class="label">Notifies</span>
   {% if channels.is_empty() %}
@@ -63,7 +76,7 @@
   {% else %}
   <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>Result</th><th>HTTP</th><th>Response</th><th>Detail</th><th>When</th></tr></thead>
+      <thead><tr><th>Result</th><th>{% if app.check_type == "http" %}HTTP{% else %}Value{% endif %}</th><th>Response</th><th>Detail</th><th>When</th></tr></thead>
       <tbody>
         {% for c in checks %}
         <tr>

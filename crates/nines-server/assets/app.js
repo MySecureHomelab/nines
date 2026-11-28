@@ -211,6 +211,22 @@
     });
   });
 
+  // Formulaire d'app : n'affiche que les champs du type choisi.
+  document.querySelectorAll("[data-kinds]").forEach((set) => {
+    const form = set.closest("form");
+    const target = form.querySelector("[data-target]");
+    const label = form.querySelector("[data-target-label]");
+    const apply = () => {
+      const cur = set.querySelector("input:checked");
+      if (!cur) return;
+      form.querySelectorAll("[data-for-type]").forEach((el) => { el.hidden = !el.dataset.forType.split(" ").includes(cur.value); });
+      if (label && cur.dataset.label) label.textContent = cur.dataset.label;
+      if (target) target.placeholder = cur.dataset.placeholder;
+    };
+    set.addEventListener("change", apply);
+    apply();
+  });
+
   document.querySelectorAll("[data-print]").forEach((b) => b.addEventListener("click", () => window.print()));
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-confirm-click]");

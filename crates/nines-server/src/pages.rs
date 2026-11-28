@@ -1,4 +1,5 @@
 //! Pages HTML rendues côté serveur (askama, échappement automatique).
+#![allow(clippy::cmp_owned)]
 use std::{collections::HashMap, future::Future, pin::Pin};
 
 use actix_web::{
@@ -251,7 +252,7 @@ pub async fn window_stats(
 ) -> Result<HashMap<u64, WindowStat>, sqlx::Error> {
     let rows: Vec<WindowStat> = if hours <= 48 {
         sqlx::query_as(
-            "SELECT app_id, CAST(SUM(status = 'up') AS SIGNED) AS up, COUNT(*) AS total,
+            "SELECT app_id, CAST(SUM(status <> 'down') AS SIGNED) AS up, COUNT(*) AS total,
                     CAST(ROUND(AVG(latency_ms)) AS SIGNED) AS avg_latency
              FROM checks WHERE checked_at >= NOW() - INTERVAL ? HOUR GROUP BY app_id",
         )
@@ -267,7 +268,7 @@ pub async fn window_stats(
                  SELECT app_id, up, total, latency_sum AS lsum, latency_count AS lcount
                  FROM check_daily WHERE day >= UTC_DATE() - INTERVAL ? DAY AND day < UTC_DATE()
                  UNION ALL
-                 SELECT app_id, SUM(status = 'up'), COUNT(*), COALESCE(SUM(latency_ms), 0), COUNT(latency_ms)
+                 SELECT app_id, SUM(status <> 'down'), COUNT(*), COALESCE(SUM(latency_ms), 0), COUNT(latency_ms)
                  FROM checks WHERE checked_at >= UTC_DATE() GROUP BY app_id
              ) t GROUP BY app_id",
         )
@@ -296,7 +297,7 @@ pub async fn daily_uptime(
         "SELECT app_id, day, CAST(up AS SIGNED) AS up, CAST(total AS SIGNED) AS total
          FROM check_daily WHERE day >= UTC_DATE() - INTERVAL ? DAY AND day < UTC_DATE()
          UNION ALL
-         SELECT app_id, DATE(checked_at) AS day, CAST(SUM(status = 'up') AS SIGNED) AS up, COUNT(*) AS total
+         SELECT app_id, DATE(checked_at) AS day, CAST(SUM(status <> 'down') AS SIGNED) AS up, COUNT(*) AS total
          FROM checks WHERE checked_at >= UTC_DATE() GROUP BY app_id, DATE(checked_at)",
     )
     .bind(days - 1)
@@ -349,7 +350,7 @@ async fn spark_points(
     for r in rows {
         map.entry(r.app_id)
             .or_default()
-            .push((r.latency_ms, r.status == "up"));
+            .push((r.latency_ms, r.status != "down"));
     }
     Ok(map)
 }
@@ -357,14 +358,16 @@ async fn spark_points(
 // ---------- Statut agrégé ----------
 
 pub fn group_status<'a>(statuses: impl Iterator<Item = &'a str>) -> &'static str {
-    let (mut any_down, mut any_up) = (false, false);
+    let (mut any_down, mut any_up, mut any_degraded) = (false, false, false);
     for s in statuses {
         any_down |= s == "down";
         any_up |= s == "up";
+        any_degraded |= s == "degraded";
     }
-    match (any_down, any_up) {
+    match (any_down, any_up || any_degraded) {
         (true, true) => "warn",
         (true, false) => "down",
+        (false, true) if any_degraded => "warn",
         (false, true) => "up",
         _ => "none",
     }
@@ -772,7 +775,18 @@ struct CheckDb {
     status: String,
     http_status: Option<u16>,
     latency_ms: Option<u32>,
+    metric: Option<f64>,
     error: Option<String>,
+}
+
+/// Valeur principale d'un check selon le type : code HTTP, perte ping, jours de certificat.
+fn check_value(kind: &str, c: &CheckDb) -> String {
+    match (kind, c.http_status, c.metric) {
+        (_, Some(code), _) => code.to_string(),
+        ("ping", _, Some(m)) => format!("{m:.0}% loss"),
+        ("tls", _, Some(m)) => format!("{m:.0} d"),
+        _ => "—".into(),
+    }
 }
 
 #[derive(Template)]
@@ -792,6 +806,9 @@ struct AppDetail {
     channels: Vec<(u64, String, String)>,
     open_alert: Option<u64>,
     open_incident: Option<(u64, String)>,
+    /// URL de push complète (heartbeat, éditeurs seulement).
+    push_url: Option<String>,
+    cert_days: Option<i64>,
 }
 
 async fn app_window(
@@ -831,7 +848,7 @@ pub async fn app_detail(
     let to = Utc::now();
     let from = to - Duration::hours(24);
     let day: Vec<CheckDb> = sqlx::query_as(
-        "SELECT checked_at, CAST(status AS CHAR) AS status, http_status, latency_ms, error
+        "SELECT checked_at, CAST(status AS CHAR) AS status, http_status, latency_ms, metric, error
          FROM checks WHERE app_id = ? AND checked_at >= ? ORDER BY checked_at",
     )
     .bind(id)
@@ -840,7 +857,7 @@ pub async fn app_detail(
     .await?;
     let points: Vec<_> = day
         .iter()
-        .map(|c| (c.checked_at, c.latency_ms, c.status == "up"))
+        .map(|c| (c.checked_at, c.latency_ms, c.status != "down"))
         .collect();
     // Fenêtre resserrée sur les données réelles (30 min minimum) pour une app récente.
     let chart_from = day.first().map_or(from, |c| {
@@ -859,11 +876,11 @@ pub async fn app_detail(
         .rev()
         .take(90)
         .rev()
-        .map(|c| c.status == "up")
+        .map(|c| c.status != "down")
         .collect();
 
     let recent: Vec<CheckDb> = sqlx::query_as(
-        "SELECT checked_at, CAST(status AS CHAR) AS status, http_status, latency_ms, error
+        "SELECT checked_at, CAST(status AS CHAR) AS status, http_status, latency_ms, metric, error
          FROM checks WHERE app_id = ? ORDER BY checked_at DESC LIMIT 50",
     )
     .bind(id)
@@ -884,11 +901,61 @@ pub async fn app_detail(
     .bind(id)
     .fetch_optional(pool.get_ref())
     .await?;
+    let sh = shell(&pool, &user, "apps").await?;
+    let cfg = app.config();
+    let push_url = (app.check_type == "heartbeat" && sh.can_edit)
+        .then_some(cfg.push_token.as_ref())
+        .flatten()
+        .map(|t| {
+            let path = format!("/push/{t}");
+            crate::channels::public_link(&path).unwrap_or(path)
+        });
+    let cert_days = app.cert_expires_at.map(|e| (e - Utc::now()).num_days());
+    let fourth = match app.check_type.as_str() {
+        "http" => Stat {
+            label: "Expect",
+            value: cfg.accepted.clone().unwrap_or_else(|| app.expected_status.to_string()),
+            hint: format!("{} · every {}s", cfg.method.as_deref().unwrap_or("GET"), app.interval_seconds),
+            tone: "none",
+        },
+        "tls" => Stat {
+            label: "Certificate",
+            value: cert_days.map_or("—".into(), |d| format!("{d} days")),
+            hint: app.cert_expires_at.map(|e| format!("expires {}", e.format("%Y-%m-%d"))).unwrap_or_default(),
+            tone: match cert_days {
+                Some(d) if d < 0 => "down",
+                Some(d) if d < cfg.warn_days() => "warn",
+                Some(_) => "up",
+                None => "none",
+            },
+        },
+        "ping" => Stat {
+            label: "Packet loss",
+            value: day.last().and_then(|c| c.metric).map_or("—".into(), |m| format!("{m:.0}%")),
+            hint: format!("{} pings every {}s", cfg.count.unwrap_or(3), app.interval_seconds),
+            tone: "none",
+        },
+        "dns" => Stat {
+            label: "Record",
+            value: cfg.record_type.clone().unwrap_or_else(|| "A".into()),
+            hint: cfg.resolver.clone().map_or("system resolver".into(), |r| format!("via {r}")),
+            tone: "none",
+        },
+        _ => Stat {
+            label: "Last push",
+            value: app.last_push_at.map_or("never".into(), human),
+            hint: format!("expected every {}s + {}s grace", app.interval_seconds, cfg.grace()),
+            tone: "none",
+        },
+    };
+    let kind = app.check_type.clone();
     render(AppDetail {
+        push_url,
+        cert_days,
         channels,
         open_alert,
         open_incident,
-        shell: shell(&pool, &user, "apps").await?,
+        shell: sh,
         status: if app.enabled {
             app.status.clone()
         } else {
@@ -914,15 +981,7 @@ pub async fn app_detail(
                 hint: "average".into(),
                 tone: "none",
             },
-            Stat {
-                label: "Expect",
-                value: app.expected_status.to_string(),
-                hint: format!(
-                    "every {}s · timeout {}s",
-                    app.interval_seconds, app.timeout_seconds
-                ),
-                tone: "none",
-            },
+            fourth,
         ],
         gauge: svg::gauge(u30),
         uptime_30: svg::fmt_pct(u30),
@@ -932,10 +991,7 @@ pub async fn app_detail(
         checks: recent
             .into_iter()
             .map(|c| CheckRow {
-                http_status: c
-                    .http_status
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| "—".into()),
+                http_status: check_value(&kind, &c),
                 latency: latency_label(c.latency_ms.map(i64::from)),
                 error: c.error.unwrap_or_default(),
                 at_iso: iso(c.checked_at),
@@ -955,28 +1011,146 @@ struct GroupOpt {
     selected: bool,
 }
 
+/// Champs du formulaire : tous en texte, le type choisi décide lesquels comptent.
 #[derive(Deserialize, Default)]
+#[serde(default)]
 pub struct AppForm {
     name: String,
-    #[serde(default)]
     public_name: String,
-    #[serde(default)]
     description: String,
     public: Option<String>,
+    check_type: String,
     url: String,
     group_id: String,
     expected_status: String,
     interval_seconds: String,
     timeout_seconds: String,
+    retries: String,
+    degraded_ms: String,
     alert_after: String,
     auto_incident: String,
     enabled: Option<String>,
+    // HTTP
+    method: String,
+    headers: String,
+    body: String,
+    auth: String,
+    auth_user: String,
+    auth_secret: String,
+    accepted: String,
+    no_redirects: Option<String>,
+    ignore_tls: Option<String>,
+    keyword: String,
+    keyword_absent: Option<String>,
+    regex: String,
+    json_path: String,
+    json_expected: String,
+    cert_warn_days: String,
+    // Ping, DNS, heartbeat
+    count: String,
+    record_type: String,
+    resolver: String,
+    expected: String,
+    alert_on_change: Option<String>,
+    grace_seconds: String,
+}
+
+fn some(v: &str) -> Option<String> {
+    Some(v.trim().to_owned()).filter(|v| !v.is_empty())
+}
+
+impl AppForm {
+    fn from_app(a: apps::App) -> Self {
+        let c = a.config();
+        let n = |v: Option<u32>| v.map(|v| v.to_string()).unwrap_or_default();
+        let on = |b: Option<bool>| b.unwrap_or(false).then(|| "on".to_owned());
+        Self {
+            name: a.name.clone(),
+            public_name: a.public_name.clone().unwrap_or_default(),
+            description: a.description.clone().unwrap_or_default(),
+            public: a.public.then(|| "on".into()),
+            check_type: a.check_type.clone(),
+            url: a.url.clone(),
+            group_id: a.group_id.map(|g| g.to_string()).unwrap_or_default(),
+            expected_status: a.expected_status.to_string(),
+            interval_seconds: a.interval_seconds.to_string(),
+            timeout_seconds: a.timeout_seconds.to_string(),
+            retries: a.retries.to_string(),
+            degraded_ms: if a.degraded_ms > 0 { a.degraded_ms.to_string() } else { String::new() },
+            alert_after: a.alert_after.to_string(),
+            auto_incident: a.auto_incident.clone(),
+            enabled: a.enabled.then(|| "on".into()),
+            method: c.method.clone().unwrap_or_else(|| "GET".into()),
+            headers: c.headers.clone().unwrap_or_default(),
+            body: c.body.clone().unwrap_or_default(),
+            auth: c.auth.clone().unwrap_or_else(|| "none".into()),
+            auth_user: c.auth_user.clone().unwrap_or_default(),
+            auth_secret: if c.auth_secret.is_some() { crate::monitors::MASK.into() } else { String::new() },
+            accepted: c.accepted.clone().unwrap_or_default(),
+            no_redirects: c.follow_redirects.map(|f| !f).and_then(|b| on(Some(b))),
+            ignore_tls: on(c.ignore_tls),
+            keyword: c.keyword.clone().unwrap_or_default(),
+            keyword_absent: on(c.keyword_absent),
+            regex: c.regex.clone().unwrap_or_default(),
+            json_path: c.json_path.clone().unwrap_or_default(),
+            json_expected: c.json_expected.clone().unwrap_or_default(),
+            cert_warn_days: n(c.cert_warn_days),
+            count: n(c.count.map(u32::from)),
+            record_type: c.record_type.clone().unwrap_or_else(|| "A".into()),
+            resolver: c.resolver.clone().unwrap_or_default(),
+            expected: c.expected.clone().unwrap_or_default(),
+            alert_on_change: on(c.alert_on_change),
+            grace_seconds: n(c.grace_seconds),
+        }
+    }
+
+    fn config(&self) -> Result<crate::monitors::Config, ApiError> {
+        let num = |v: &str, field: &str| -> Result<Option<u32>, ApiError> {
+            match v.trim() {
+                "" => Ok(None),
+                t => t
+                    .parse()
+                    .map(Some)
+                    .map_err(|_| ApiError::BadRequest(format!("{field} must be a number"))),
+            }
+        };
+        Ok(crate::monitors::Config {
+            method: some(&self.method),
+            headers: some(&self.headers),
+            body: some(&self.body),
+            auth: some(&self.auth),
+            auth_user: some(&self.auth_user),
+            auth_secret: some(&self.auth_secret),
+            accepted: some(&self.accepted),
+            follow_redirects: Some(self.no_redirects.is_none()),
+            ignore_tls: Some(self.ignore_tls.is_some()),
+            keyword: some(&self.keyword),
+            keyword_absent: Some(self.keyword_absent.is_some()),
+            regex: some(&self.regex),
+            json_path: some(&self.json_path),
+            json_expected: some(&self.json_expected),
+            cert_warn_days: num(&self.cert_warn_days, "certificate warning")?,
+            count: num(&self.count, "ping count")?
+                .map(|c| u8::try_from(c).unwrap_or(u8::MAX)),
+            record_type: some(&self.record_type),
+            resolver: some(&self.resolver),
+            expected: some(&self.expected),
+            alert_on_change: Some(self.alert_on_change.is_some()),
+            grace_seconds: num(&self.grace_seconds, "grace period")?,
+            push_token: None,
+        })
+    }
 }
 
 #[derive(Template)]
 #[template(path = "admin_app_form.html")]
 struct AppFormPage {
     shell: Shell,
+    kinds: &'static [crate::monitors::Kind],
+    methods: &'static [&'static str],
+    record_types: &'static [&'static str],
+    target_label: &'static str,
+    target_placeholder: &'static str,
     edit_id: Option<u64>,
     f: AppForm,
     enabled: bool,
@@ -985,7 +1159,7 @@ struct AppFormPage {
 }
 
 impl AppForm {
-    fn parse(&self) -> Result<AppFields, ApiError> {
+    fn parse(&self, existing: Option<&crate::monitors::Config>) -> Result<AppFields, ApiError> {
         let num = |v: &str, field: &str| {
             v.trim()
                 .parse::<u32>()
@@ -1005,7 +1179,15 @@ impl AppForm {
             description: Some(self.description.clone()),
             public: self.public.is_some(),
             enabled: self.enabled.is_some(),
+            check_type: self.check_type.clone(),
             url: self.url.clone(),
+            config: self.config()?,
+            retries: u8::try_from(num(&self.retries, "retries")?)
+                .map_err(|_| ApiError::BadRequest("retries must be 0 to 5".into()))?,
+            degraded_ms: match self.degraded_ms.trim() {
+                "" => 0,
+                v => num(v, "degraded threshold")?,
+            },
             expected_status: u16::try_from(expected)
                 .map_err(|_| ApiError::BadRequest("invalid expected status".into()))?,
             interval_seconds: num(&self.interval_seconds, "interval")?,
@@ -1014,7 +1196,7 @@ impl AppForm {
                 .map_err(|_| ApiError::BadRequest("alert after must be 1 to 20".into()))?,
             auto_incident: self.auto_incident.clone(),
         }
-        .validate()
+        .validate(existing)
     }
 }
 
@@ -1026,8 +1208,14 @@ async fn app_form_page(
     error: Option<String>,
 ) -> PageResult {
     let selected = f.group_id.parse::<u64>().ok();
+    let kind = crate::monitors::kind(&f.check_type).unwrap_or(&crate::monitors::KINDS[0]);
     let page = AppFormPage {
         shell: shell(pool, user, "apps").await?,
+        kinds: crate::monitors::KINDS,
+        methods: crate::monitors::METHODS,
+        record_types: crate::monitors::RECORD_TYPES,
+        target_label: kind.target_label,
+        target_placeholder: kind.target_placeholder,
         edit_id,
         enabled: f.enabled.is_some(),
         groups: group_list(pool)
@@ -1064,6 +1252,11 @@ pub async fn app_new(
 ) -> PageResult {
     let f = AppForm {
         group_id: q.group.map(|g| g.to_string()).unwrap_or_default(),
+        check_type: "http".into(),
+        method: "GET".into(),
+        auth: "none".into(),
+        record_type: "A".into(),
+        retries: "0".into(),
         expected_status: "200".into(),
         interval_seconds: "60".into(),
         timeout_seconds: "10".into(),
@@ -1084,8 +1277,8 @@ pub async fn app_create(
 ) -> PageResult {
     same_origin(&req)?;
     let f = form.into_inner();
-    let result = match f.parse() {
-        Ok(fields) => apps::insert_app(&pool, &fields).await,
+    let result = match f.parse(None) {
+        Ok(fields) => apps::insert_app(pool.get_ref(), &fields).await,
         Err(e) => Err(e),
     };
     match result {
@@ -1103,21 +1296,7 @@ pub async fn app_edit(
     id: web::Path<u64>,
 ) -> PageResult {
     let id = id.into_inner();
-    let a = apps::fetch_app(&pool, id).await?;
-    let f = AppForm {
-        name: a.name,
-        public_name: a.public_name.unwrap_or_default(),
-        description: a.description.unwrap_or_default(),
-        public: a.public.then(|| "on".into()),
-        url: a.url,
-        group_id: a.group_id.map(|g| g.to_string()).unwrap_or_default(),
-        expected_status: a.expected_status.to_string(),
-        interval_seconds: a.interval_seconds.to_string(),
-        timeout_seconds: a.timeout_seconds.to_string(),
-        alert_after: a.alert_after.to_string(),
-        auto_incident: a.auto_incident,
-        enabled: a.enabled.then(|| "on".into()),
-    };
+    let f = AppForm::from_app(apps::fetch_app(&pool, id).await?);
     app_form_page(&pool, &user, Some(id), f, None).await
 }
 
@@ -1130,9 +1309,9 @@ pub async fn app_update(
 ) -> PageResult {
     same_origin(&req)?;
     let id = id.into_inner();
-    apps::fetch_app(&pool, id).await?;
+    let existing = apps::fetch_app(&pool, id).await?.config();
     let f = form.into_inner();
-    let result = match f.parse() {
+    let result = match f.parse(Some(&existing)) {
         Ok(fields) => apps::save_app(&pool, id, &fields).await,
         Err(e) => Err(e),
     };
@@ -1305,6 +1484,7 @@ mod tests {
         assert_eq!(group_status(["up", "up"].into_iter()), "up");
         assert_eq!(group_status(["up", "down"].into_iter()), "warn");
         assert_eq!(group_status(["down"].into_iter()), "down");
+        assert_eq!(group_status(["up", "degraded"].into_iter()), "warn");
         assert_eq!(group_status(["unknown"].into_iter()), "none");
         assert_eq!(group_status([].into_iter()), "none");
     }
