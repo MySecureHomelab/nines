@@ -1,0 +1,19 @@
+{{- if .Values.mariadb.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nines.mariadb.fullname" . }}
+  labels:
+    {{- include "nines.labels" (list . "mariadb") | nindent 4 }}
+spec:
+  # Headless: governing Service of the StatefulSet, resolves to the pod.
+  clusterIP: None
+  publishNotReadyAddresses: false
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: mysql
+      protocol: TCP
+  selector:
+    {{- include "nines.selectorLabels" (list . "mariadb") | nindent 4 }}
+{{- end }}

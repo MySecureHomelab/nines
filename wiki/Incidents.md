@@ -80,7 +80,15 @@ When an attached alert resolves:
 
 Automatic incidents and their automatic updates do **not** send `incident`
 notifications: the alert already notified `down` and `up`. Updates posted by a
-person on an `auto` incident do not notify either.
+person on an `auto` incident do not notify either. Status page
+[subscribers](Subscribers) do receive them when the incident is public.
+
+## Incidents from other tools
+
+[Integrations](Integrations) let Prometheus Alertmanager, Grafana or any JSON
+sender declare incidents (with the integration's apps, severity and public
+flag) and resolve them when the alert clears (`Resolved by <name>.`). They
+notify channels like a manual declaration.
 
 ## Public display
 
@@ -92,7 +100,9 @@ On the status page of every page that shows at least one affected app:
 - `/incidents.atom` is an Atom feed of the last 50;
 - `/api/public/status` lists open incidents.
 
-See [Status pages](Status-Pages).
+See [Status pages](Status-Pages). Public incidents are also sent to the
+[subscribers](Subscribers) of these pages: at declaration, at each update and at
+resolution.
 
 ## API
 

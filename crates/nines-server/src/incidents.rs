@@ -218,6 +218,39 @@ async fn insert(
     Ok(id)
 }
 
+/// Incident déclaré par une intégration entrante (Alertmanager, Grafana…) : pas d'auteur humain,
+/// mais canaux et abonnés notifiés comme pour une déclaration manuelle.
+pub async fn declare_external(pool: &MySqlPool, title: &str, severity: &str, public: bool, app_ids: &[u64], message: &str) -> ApiResult<u64> {
+    let title: String = title.trim().chars().take(200).collect();
+    let title = if title.is_empty() { "Alert".to_owned() } else { title };
+    let message: String = message.trim().chars().take(5000).collect();
+    let message = if message.is_empty() { title.clone() } else { message };
+    let severity = if SEVERITIES.contains(&severity) { severity } else { "medium" };
+    let mut tx = pool.begin().await?;
+    let id = insert(&mut tx, &title, severity, "investigating", "manual", public, None, app_ids, &message).await?;
+    notify(&mut tx, id).await?;
+    crate::subscribers::on_incident(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Résolution venue d'une intégration ; false si l'incident était déjà résolu (rien à faire).
+pub async fn resolve_external(pool: &MySqlPool, id: u64, message: &str) -> ApiResult<bool> {
+    let mut tx = pool.begin().await?;
+    let status: Option<String> = sqlx::query_scalar("SELECT CAST(status AS CHAR) FROM incidents WHERE id = ? FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if status.as_deref().is_none_or(|s| s == "resolved") {
+        return Ok(false);
+    }
+    push_step(&mut tx, id, "resolved", message, None).await?;
+    notify(&mut tx, id).await?;
+    crate::subscribers::on_incident(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 pub async fn declare(pool: &MySqlPool, input: NewIncident, author: u64) -> ApiResult<u64> {
     let title = valid_title(&input.title)?;
     valid_severity(&input.severity)?;
@@ -237,6 +270,7 @@ pub async fn declare(pool: &MySqlPool, input: NewIncident, author: u64) -> ApiRe
     )
     .await?;
     notify(&mut tx, id).await?;
+    crate::subscribers::on_incident(&mut tx, id).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -317,6 +351,7 @@ pub async fn post_step(
     let mut tx = pool.begin().await?;
     push_step(&mut tx, id, status, &message, Some(author)).await?;
     notify(&mut tx, id).await?;
+    crate::subscribers::on_incident(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -454,7 +489,7 @@ pub async fn on_alert_opened(
         .bind(alert_id)
         .execute(&mut **tx)
         .await?;
-    Ok(())
+    crate::subscribers::on_incident(tx, incident_id).await
 }
 
 /// À la résolution d'une alerte : un incident automatique dont toutes les alertes sont closes se résout seul ;
@@ -497,7 +532,7 @@ pub async fn on_alert_resolved(
             &format!("{app_name} is back up after {down_for}. Resolved automatically."),
             None,
         )
-        .await
+        .await?;
     } else {
         push_step(
             tx,
@@ -506,8 +541,9 @@ pub async fn on_alert_resolved(
             &format!("{app_name} is back up after {down_for}."),
             None,
         )
-        .await
+        .await?;
     }
+    crate::subscribers::on_incident(tx, incident_id).await
 }
 
 // ---------- API ----------

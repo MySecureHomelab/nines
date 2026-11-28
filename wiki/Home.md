@@ -24,15 +24,18 @@ single Rust binary backed by MariaDB.
 
 | Area | Summary |
 | --- | --- |
-| [Monitors](Monitors) | Six check types: HTTP(S), TLS certificate, TCP port, ping (ICMP), DNS record and heartbeat (push). Per-type options, fast retries, a latency threshold for "degraded". |
-| [Auto-discovery](Auto-Discovery) | Monitors declared in Docker labels and Kubernetes annotations, synced by an agent. Add and update only: a removed resource keeps its monitor and alerts. |
+| [Monitors](Monitors) | Six check types: HTTP(S), TLS certificate, TCP port, ping (ICMP), DNS record and heartbeat (push). Per-type options, fast retries, a latency threshold for "degraded". **Test** unsaved settings from the form, **Check now** from the app page. |
+| [Auto-discovery](Auto-Discovery) | Monitors declared in Docker labels, Kubernetes annotations and `NinesMonitor` resources, synced by an agent that writes the result back in the resource status. Add and update only: a removed resource keeps its monitor and alerts. |
+| [Probes](Probes) | Remote probes check apps from other regions or networks; an app is down only when a quorum of locations agrees, otherwise degraded with the locations that see the failure. |
 | [Status and uptime](Status-and-Uptime) | Up, degraded, down; uptime as the share of non-failed checks; daily rollups kept forever, raw checks purged after a retention period. |
 | [Alerting](Alerting) | An alert opens after N consecutive failures, notifies once on failure and once on recovery, escalates and repeats reminders until acknowledged. |
+| [Integrations](Integrations) | Inbound webhooks: Prometheus Alertmanager, Grafana or any JSON sender declare incidents and resolve them when the alert clears. |
 | [Notification channels](Notification-Channels) | Slack, Discord, Teams, Telegram, Mattermost, Rocket.Chat, Google Chat, Matrix, Signal, PagerDuty, Opsgenie, Grafana OnCall, incident.io, ntfy, Gotify, Pushover, Email, Twilio SMS, signed Webhook, Apprise. Routing, filters, quiet hours, templates. |
 | [Incidents](Incidents) | Manual or automatic, four severities, a timeline of updates (Investigating, Identified, Monitoring, Resolved), public or private. |
 | [Maintenance](Maintenance) | Planned windows: checks continue, alerts stay silent, the status page says "Maintenance". |
 | [On-call](On-Call) | Rotations every N days; the current person is added to every notification. |
 | [Status pages](Status-Pages) | Several pages, each with its slug or custom domain, language, branding and app selection. Atom feed, JSON, iframe embed, SVG badges. |
+| [Subscribers](Subscribers) | Visitors subscribe to a page's incidents and maintenance by email (double opt-in), Slack or webhook, for all services or a selection. |
 | [Users and roles](Users-and-Roles) | `admin`, `editor`, `viewer`, `member`. |
 | [Authentication](Authentication) | Sessions, TOTP 2FA, OpenID Connect SSO, personal API tokens with scopes. |
 | [Audit log](Audit-Log) | Every write request, with actor, result and IP. |
@@ -68,6 +71,7 @@ window mutes alerting for selected apps.
 ## Pages
 
 - [Installation](Installation) - Docker Compose, environment variables, reverse proxy.
+- [Helm chart](Helm-Chart) - Kubernetes install: server, MariaDB, agent, probes, `NinesMonitor` CRD.
 - [Configuration](Configuration) - instance settings, groups, secrets.
 - [Troubleshooting](Troubleshooting) - common errors and their fix.
 - [Security](Security) - what is protected and how.

@@ -1,0 +1,89 @@
+{{- $d := .Values.probe }}
+{{- range $p := .Values.probes }}
+{{- $name := include "nines.componentName" (list $ (printf "probe-%s" $p.name)) }}
+{{- if and $p.token (not $p.existingSecret) }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "nines.labels" (list $ "probe") | nindent 4 }}
+    nines.io/probe: {{ $p.name | quote }}
+type: Opaque
+data:
+  NINES_PROBE_TOKEN: {{ $p.token | b64enc | quote }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "nines.labels" (list $ "probe") | nindent 4 }}
+    nines.io/probe: {{ $p.name | quote }}
+spec:
+  replicas: {{ $p.replicaCount | default $d.replicaCount }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "nines.selectorLabels" (list $ "probe") | nindent 6 }}
+      nines.io/probe: {{ $p.name | quote }}
+  template:
+    metadata:
+      labels:
+        {{- include "nines.selectorLabels" (list $ "probe") | nindent 8 }}
+        nines.io/probe: {{ $p.name | quote }}
+      annotations:
+        checksum/secret: {{ $p.token | default "" | sha256sum }}
+        {{- with $d.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $d.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: probe
+          image: {{ include "nines.image" $ }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: ["nines-server", "probe"]
+          env:
+            - name: NINES_URL
+              value: {{ $p.url | default $d.url | default (include "nines.server.internalUrl" $) | quote }}
+            - name: NINES_PROBE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $p.existingSecret | default $name }}
+                  key: {{ ternary ($p.existingSecretKey | default "NINES_PROBE_TOKEN") "NINES_PROBE_TOKEN" (not (empty $p.existingSecret)) }}
+            {{- with $d.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with ($p.resources | default $d.resources) }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $d.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with ($p.nodeSelector | default $d.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with ($p.tolerations | default $d.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with ($p.affinity | default $d.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

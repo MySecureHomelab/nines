@@ -880,6 +880,8 @@ struct AppDetail {
     /// URL de push complète (heartbeat, éditeurs seulement).
     push_url: Option<String>,
     sla_target: String,
+    /// Dernier résultat par emplacement (apps vérifiées depuis plusieurs endroits).
+    locations: Vec<crate::probes::LocationRow>,
     cert_days: Option<i64>,
 }
 
@@ -1007,6 +1009,12 @@ pub async fn app_detail(
             hint: cfg.resolver.clone().map_or("system resolver".into(), |r| format!("via {r}")),
             tone: "none",
         },
+        "tcp" => Stat {
+            label: "Port",
+            value: app.url.rsplit(':').next().unwrap_or("—").to_owned(),
+            hint: format!("every {}s · timeout {}s", app.interval_seconds, app.timeout_seconds),
+            tone: "none",
+        },
         _ => Stat {
             label: "Last push",
             value: app.last_push_at.map_or("never".into(), human),
@@ -1017,6 +1025,7 @@ pub async fn app_detail(
     let kind = app.check_type.clone();
     let sla_target = crate::settings::load(&pool).await?.sla_target;
     render(AppDetail {
+        locations: crate::probes::locations(&pool, id).await?,
         sla_target: format!("{sla_target}"),
         push_url,
         cert_days,
@@ -1117,6 +1126,11 @@ pub struct AppForm {
     expected: String,
     alert_on_change: Option<String>,
     grace_seconds: String,
+    // Emplacements : le serveur, et des sondes cochées en `probe_<id>`.
+    local_check: Option<String>,
+    quorum: String,
+    #[serde(flatten)]
+    extra: HashMap<String, String>,
 }
 
 fn some(v: &str) -> Option<String> {
@@ -1165,7 +1179,30 @@ impl AppForm {
             expected: c.expected.clone().unwrap_or_default(),
             alert_on_change: on(c.alert_on_change),
             grace_seconds: n(c.grace_seconds),
+            local_check: a.local_check.then(|| "on".to_owned()),
+            quorum: a.quorum.to_string(),
+            extra: HashMap::new(),
         }
+    }
+
+    async fn check_locations(&self, pool: &MySqlPool) -> Result<(), ApiError> {
+        if self.check_type == "heartbeat" {
+            return Ok(());
+        }
+        crate::probes::check_locations(pool, self.local_check.is_some(), &self.probe_ids(), self.quorum.trim().parse().unwrap_or(0)).await
+    }
+
+    fn probe_ids(&self) -> Vec<u64> {
+        self.extra.keys().filter_map(|k| k.strip_prefix("probe_")?.parse().ok()).collect()
+    }
+
+    /// Enregistre les emplacements (sauf heartbeat : rien à vérifier, il est poussé).
+    async fn save_locations(&self, pool: &MySqlPool, id: u64) -> Result<(), ApiError> {
+        if self.check_type == "heartbeat" {
+            return Ok(());
+        }
+        let quorum = self.quorum.trim().parse::<u8>().unwrap_or(0);
+        crate::probes::set_locations(pool, id, self.local_check.is_some(), &self.probe_ids(), quorum).await
     }
 
     fn config(&self) -> Result<crate::monitors::Config, ApiError> {
@@ -1216,6 +1253,8 @@ struct AppFormPage {
     record_types: &'static [&'static str],
     target_label: &'static str,
     target_placeholder: &'static str,
+    /// (id, nom, cochée) des sondes ; vide = section masquée (le serveur seul).
+    probes: Vec<(u64, String, bool)>,
     edit_id: Option<u64>,
     f: AppForm,
     enabled: bool,
@@ -1290,6 +1329,10 @@ async fn app_form_page(
         record_types: crate::monitors::RECORD_TYPES,
         target_label: kind.target_label,
         target_placeholder: kind.target_placeholder,
+        probes: {
+            let picked = f.probe_ids();
+            crate::probes::all(pool).await?.into_iter().map(|(id, n)| (id, n, picked.contains(&id))).collect()
+        },
         edit_id,
         enabled: f.enabled.is_some(),
         groups: group_list(pool)
@@ -1338,6 +1381,8 @@ pub async fn app_new(
         auto_incident: "off".into(),
         public: Some("on".into()),
         enabled: Some("on".into()),
+        local_check: Some("on".into()),
+        quorum: "0".into(),
         ..Default::default()
     };
     app_form_page(&pool, &user, None, f, None).await
@@ -1352,7 +1397,16 @@ pub async fn app_create(
     same_origin(&req)?;
     let f = form.into_inner();
     let result = match f.parse(None) {
-        Ok(fields) => apps::insert_app(pool.get_ref(), &fields).await,
+        Ok(fields) => match apps::insert_app(pool.get_ref(), &fields).await {
+            Ok(id) => match f.save_locations(&pool, id).await {
+                Ok(()) => Ok(id),
+                Err(e) => {
+                    apps::remove_app(&pool, id).await?;
+                    Err(e)
+                }
+            },
+            Err(e) => Err(e),
+        },
         Err(e) => Err(e),
     };
     match result {
@@ -1370,7 +1424,10 @@ pub async fn app_edit(
     id: web::Path<u64>,
 ) -> PageResult {
     let id = id.into_inner();
-    let f = AppForm::from_app(apps::fetch_app(&pool, id).await?);
+    let mut f = AppForm::from_app(apps::fetch_app(&pool, id).await?);
+    for p in crate::probes::probe_ids(&pool, id).await? {
+        f.extra.insert(format!("probe_{p}"), "on".into());
+    }
     app_form_page(&pool, &user, Some(id), f, None).await
 }
 
@@ -1386,7 +1443,13 @@ pub async fn app_update(
     let existing = apps::fetch_app(&pool, id).await?.config();
     let f = form.into_inner();
     let result = match f.parse(Some(&existing)) {
-        Ok(fields) => apps::save_app(&pool, id, &fields).await,
+        Ok(fields) => match f.check_locations(&pool).await {
+            Ok(()) => match apps::save_app(&pool, id, &fields).await {
+                Ok(()) => f.save_locations(&pool, id).await,
+                Err(e) => Err(e),
+            },
+            Err(e) => Err(e),
+        },
         Err(e) => Err(e),
     };
     match result {
@@ -1396,6 +1459,51 @@ pub async fn app_update(
         }
         Err(e) => Err(e.into()),
     }
+}
+
+/// « Check now » : le résultat apparaît en tête de l'historique au retour sur la page.
+pub async fn app_check_now(
+    req: HttpRequest,
+    _: PageEditor,
+    pool: Data<MySqlPool>,
+    id: web::Path<u64>,
+) -> PageResult {
+    same_origin(&req)?;
+    let id = id.into_inner();
+    if apps::fetch_app(&pool, id).await?.enabled {
+        crate::checker::check_now(&pool, id).await?;
+    }
+    Ok(redirect(&format!("/admin/apps/{id}")))
+}
+
+#[derive(Deserialize)]
+pub struct TestQuery {
+    id: Option<u64>,
+}
+
+/// « Test » du formulaire : exécute le check avec les valeurs saisies, sans rien enregistrer.
+pub async fn app_test(
+    req: HttpRequest,
+    _: PageEditor,
+    pool: Data<MySqlPool>,
+    q: web::Query<TestQuery>,
+    form: web::Form<AppForm>,
+) -> Result<HttpResponse, PageError> {
+    same_origin(&req)?;
+    let existing = match q.id {
+        Some(id) => Some(apps::fetch_app(&pool, id).await?),
+        None => None,
+    };
+    let fields = match form.parse(existing.as_ref().map(apps::App::config).as_ref()) {
+        Ok(f) => f,
+        Err(ApiError::BadRequest(m)) => return Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "invalid", "error": m }))),
+        Err(e) => return Err(e.into()),
+    };
+    if fields.check_type == "heartbeat" {
+        return Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "info", "error": "A heartbeat waits for your job to call its push URL: there is nothing to test from here." })));
+    }
+    let out = crate::checker::test(&fields, existing.as_ref().and_then(|a| a.dns_last.as_deref())).await;
+    Ok(HttpResponse::Ok().json(out.to_json()))
 }
 
 pub async fn app_toggle(

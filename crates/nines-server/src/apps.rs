@@ -135,6 +135,9 @@ pub struct App {
     pub config_blob: Option<String>,
     pub retries: u8,
     pub degraded_ms: u32,
+    /// Vérifiée depuis le serveur (en plus des sondes éventuelles) ; quorum 0 = majorité.
+    pub local_check: bool,
+    pub quorum: u8,
     pub last_push_at: Option<DateTime<Utc>>,
     pub cert_expires_at: Option<DateTime<Utc>>,
     pub dns_last: Option<String>,
@@ -150,7 +153,7 @@ macro_rules! app_select {
         concat!(
             "SELECT id, group_id, source, external_id, last_seen_at, name, public_name, description, public, enabled, CAST(check_type AS CHAR) AS check_type, url,
              expected_status, interval_seconds, timeout_seconds, alert_after,
-             CAST(auto_incident AS CHAR) AS auto_incident, config AS config_blob, retries, degraded_ms,
+             CAST(auto_incident AS CHAR) AS auto_incident, config AS config_blob, retries, degraded_ms, local_check, quorum,
              last_push_at, cert_expires_at, dns_last, CAST(status AS CHAR) AS status,
              last_checked_at, created_at, updated_at FROM apps ",
             $tail
@@ -290,6 +293,9 @@ pub struct CreateApp {
     config: Option<Config>,
     retries: Option<u8>,
     degraded_ms: Option<u32>,
+    local_check: Option<bool>,
+    probe_ids: Option<Vec<u64>>,
+    quorum: Option<u8>,
     group_id: Option<u64>,
     enabled: Option<bool>,
     expected_status: Option<u16>,
@@ -321,6 +327,9 @@ pub struct PatchApp {
     config: Option<Config>,
     retries: Option<u8>,
     degraded_ms: Option<u32>,
+    local_check: Option<bool>,
+    probe_ids: Option<Vec<u64>>,
+    quorum: Option<u8>,
     #[serde(default, deserialize_with = "present")]
     group_id: Option<Option<u64>>,
     enabled: Option<bool>,
@@ -371,7 +380,9 @@ pub async fn get_app(
     id: web::Path<u64>,
 ) -> ApiResult<HttpResponse> {
     let app = fetch_app(pool.get_ref(), id.into_inner()).await?;
-    Ok(HttpResponse::Ok().json(api_json(&app, &user.role)))
+    let mut v = api_json(&app, &user.role);
+    v["probe_ids"] = serde_json::json!(crate::probes::probe_ids(pool.get_ref(), app.id).await?);
+    Ok(HttpResponse::Ok().json(v))
 }
 
 pub async fn create_app(
@@ -380,6 +391,7 @@ pub async fn create_app(
     body: web::Json<CreateApp>,
 ) -> ApiResult<HttpResponse> {
     let b = body.into_inner();
+    let (b_local, b_probes, b_quorum) = (b.local_check, b.probe_ids.clone(), b.quorum);
     let f = AppFields {
         group_id: b.group_id,
         name: b.name,
@@ -400,6 +412,12 @@ pub async fn create_app(
     }
     .validate(None)?;
     let id = insert_app(pool.get_ref(), &f).await?;
+    if (b_local.is_some() || b_probes.is_some() || b_quorum.is_some())
+        && let Err(e) = crate::probes::set_locations(pool.get_ref(), id, b_local.unwrap_or(true), b_probes.as_deref().unwrap_or(&[]), b_quorum.unwrap_or(0)).await
+    {
+        remove_app(pool.get_ref(), id).await?;
+        return Err(e);
+    }
     let app = fetch_app(pool.get_ref(), id).await?;
     Ok(HttpResponse::Created().json(api_json(&app, &user.role)))
 }
@@ -484,6 +502,8 @@ pub async fn update_app(
     let cur = fetch_app(pool.get_ref(), id).await?;
     let p = body.into_inner();
     let existing = cur.config();
+    let locations = (p.local_check, p.probe_ids.clone(), p.quorum);
+    let (cur_local, cur_quorum) = (cur.local_check, cur.quorum);
     let f = AppFields {
         group_id: p.group_id.unwrap_or(cur.group_id),
         name: p.name.unwrap_or(cur.name),
@@ -503,7 +523,19 @@ pub async fn update_app(
         auto_incident: p.auto_incident.unwrap_or(cur.auto_incident),
     }
     .validate(Some(&existing))?;
+    let set = locations.0.is_some() || locations.1.is_some() || locations.2.is_some();
+    let probes = match locations.1 {
+        Some(p) => p,
+        None => crate::probes::probe_ids(pool.get_ref(), id).await?,
+    };
+    let (local, quorum) = (locations.0.unwrap_or(cur_local), locations.2.unwrap_or(cur_quorum));
+    if set {
+        crate::probes::check_locations(pool.get_ref(), local, &probes, quorum).await?;
+    }
     save_app(pool.get_ref(), id, &f).await?;
+    if set {
+        crate::probes::set_locations(pool.get_ref(), id, local, &probes, quorum).await?;
+    }
     let app = fetch_app(pool.get_ref(), id).await?;
     Ok(HttpResponse::Ok().json(api_json(&app, &user.role)))
 }
@@ -561,6 +593,18 @@ pub async fn list_checks(
     Ok(HttpResponse::Ok().json(checks))
 }
 
+/// POST /api/apps/{id}/check : check immédiat, enregistré comme les autres.
+pub async fn check_app(_: Editor, pool: Data<MySqlPool>, id: web::Path<u64>) -> ApiResult<HttpResponse> {
+    let id = id.into_inner();
+    if !fetch_app(pool.get_ref(), id).await?.enabled {
+        return Err(ApiError::BadRequest("this app is paused: resume it to check it".into()));
+    }
+    Ok(HttpResponse::Ok().json(match crate::checker::check_now(pool.get_ref(), id).await? {
+        Some(out) => out.to_json(),
+        None => serde_json::json!({ "status": "up", "error": null, "note": "heartbeat on time: nothing to check" }),
+    }))
+}
+
 // ---------- Heartbeat ----------
 
 #[derive(Deserialize)]
@@ -603,6 +647,6 @@ pub async fn push(
     }
     let msg = q.msg.as_deref().map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned);
     let out = monitors::pushed(down, msg, q.ping);
-    crate::checker::record(pool.get_ref(), id, &out).await?;
+    crate::checker::record(pool.get_ref(), id, 0, &out).await?;
     Ok(HttpResponse::Ok().json(serde_json::json!({ "ok": true })))
 }

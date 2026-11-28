@@ -1,0 +1,146 @@
+# NinesMonitor: declare a nines monitor as a Kubernetes resource. The nines
+# Kubernetes agent syncs every NinesMonitor to the server and writes the result
+# in .status. Install with `kubectl apply -f`, or with the Helm chart (crds/).
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: ninesmonitors.nines.io
+  labels:
+    app.kubernetes.io/name: nines
+    app.kubernetes.io/part-of: nines
+spec:
+  group: nines.io
+  scope: Namespaced
+  names:
+    kind: NinesMonitor
+    listKind: NinesMonitorList
+    plural: ninesmonitors
+    singular: ninesmonitor
+    shortNames: [nm]
+    categories: [nines]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Type
+          type: string
+          jsonPath: .spec.type
+        - name: Target
+          type: string
+          jsonPath: .spec.target
+        - name: App
+          type: integer
+          jsonPath: .status.appId
+        - name: State
+          type: string
+          jsonPath: .status.state
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: A monitor synced to nines by the Kubernetes agent.
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              description: Monitor fields, the same as the nines.io/* annotations.
+              properties:
+                name:
+                  type: string
+                  description: Display name. Defaults to metadata.name.
+                  maxLength: 255
+                type:
+                  type: string
+                  description: Check type.
+                  enum: [http, tls, tcp, ping, dns, heartbeat]
+                  default: http
+                target:
+                  type: string
+                  description: URL, host:port, host or domain name, depending on the type. Not used by heartbeat.
+                group:
+                  type: string
+                  description: Group name; created when missing.
+                interval:
+                  type: integer
+                  description: Seconds between two checks.
+                  minimum: 10
+                  maximum: 86400
+                timeout:
+                  type: integer
+                  description: Check timeout in seconds.
+                  minimum: 1
+                  maximum: 60
+                retries:
+                  type: integer
+                  description: Immediate retries before a check counts as failed.
+                  minimum: 0
+                  maximum: 5
+                degradedMs:
+                  type: integer
+                  description: Response time (ms) above which the monitor is degraded. 0 disables.
+                  minimum: 0
+                  maximum: 60000
+                alertAfter:
+                  type: integer
+                  description: Consecutive failures before an alert opens.
+                  minimum: 1
+                  maximum: 20
+                expectedStatus:
+                  type: integer
+                  description: Expected HTTP status code.
+                  minimum: 100
+                  maximum: 599
+                public:
+                  type: boolean
+                  description: Show the monitor on status pages.
+                publicName:
+                  type: string
+                  description: Name shown on status pages.
+                description:
+                  type: string
+                  description: Public description.
+                autoIncident:
+                  type: string
+                  description: Open an incident automatically with this impact when the monitor goes down.
+                  enum: ["off", low, medium, high, critical]
+                config:
+                  type: object
+                  description: Type options (keyword, json_path, json_expected, method, ignore_tls, record_type, grace_seconds, ...).
+                  x-kubernetes-preserve-unknown-fields: true
+                authSecretRef:
+                  type: object
+                  description: Secret in the same namespace holding the HTTP auth password or token.
+                  required: [name, key]
+                  properties:
+                    name:
+                      type: string
+                    key:
+                      type: string
+            status:
+              type: object
+              properties:
+                appId:
+                  type: integer
+                  description: Id of the monitor in nines.
+                state:
+                  type: string
+                  enum: [synced, error]
+                message:
+                  type: string
+                  description: Error returned by the last sync, if any.
+                lastSyncedAt:
+                  type: string
+                  format: date-time
+                observedGeneration:
+                  type: integer
+                  format: int64

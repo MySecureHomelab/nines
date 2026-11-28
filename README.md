@@ -41,9 +41,12 @@
 
 Each monitor has an interval and a timeout. It can retry quickly before a failure counts, and it can have a latency threshold. A check is **up**, **degraded** (still available and shown, but no alert) or **down**. Raw checks are kept for a retention period; daily rollups are kept forever.
 
+- **Test** a monitor from its form before saving it, and **Check now** from its page (or `POST /api/apps/{id}/check`).
+- **Multi-region probes:** run `nines-server probe` in other regions or networks and check an app from several locations. It is down only when a quorum agrees; a failure seen from fewer locations shows as degraded, with the locations that see it.
+
 ### Auto-discovery
 
-Declare monitors next to your services, in Docker labels or Kubernetes annotations (Ingress, HTTPRoute, Service). An agent syncs them to nines. It only adds and updates: a container or Ingress removed by mistake keeps its monitor, which goes down and alerts.
+Declare monitors next to your services, in Docker labels, Kubernetes annotations (Ingress, HTTPRoute, Service) or `NinesMonitor` custom resources. An agent syncs them to nines and writes the result back in each `NinesMonitor` status. It only adds and updates: a container or Ingress removed by mistake keeps its monitor, which goes down and alerts.
 
 ```yaml
 labels:
@@ -61,6 +64,7 @@ labels:
 - **On-call rotations** name the person on duty in every notification.
 - **Maintenance windows** keep checks running but silence alerts, and status pages show "Maintenance".
 - Notifications go through a durable queue with retries. Every delivery is logged and can be resent in one click.
+- **Integrations:** Prometheus Alertmanager, Grafana or any JSON sender declare incidents through an inbound webhook, and resolve them when the alert clears.
 
 ### Incidents and status pages
 
@@ -68,6 +72,7 @@ labels:
 - **Several status pages.** Each has its own slug or custom domain, language (English or French), logo, accent color, header and footer links, and selection of services.
 - Pages show 90-day uptime bars, response time, active and past incidents, and upcoming maintenance.
 - Atom feed, public JSON, iframe embed, and SVG badges for status and uptime.
+- **Subscribers:** visitors subscribe to a page's incidents and maintenance by email (double opt-in), Slack or webhook, for all services or a selection, with one-click unsubscribe.
 
 ### Access, security and operations
 
@@ -112,6 +117,7 @@ nines reads its configuration from environment variables. Everything else is set
 | `COOKIE_SECURE` | `true` | Drop the `Secure` cookie flag (only for plain HTTP outside localhost) |
 | `METRICS_TOKEN` | empty | Enables `/metrics`, protected by this bearer token (16+ characters) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | empty | Enable single sign-on; see also `OIDC_REDIRECT_URL`, `OIDC_DEFAULT_ROLE`, `OIDC_AUTO_CREATE`, `OIDC_LABEL` |
+| `SMTP_URL`, `SMTP_FROM` | empty | SMTP server and sender for status page subscribers, e.g. `smtps://user:pass@smtp.example.com:465` |
 | `RUST_LOG` | `info` | Log filter |
 
 Full reference: [Installation](https://github.com/MySecureHomelab/nines/wiki/Installation) and [Configuration](https://github.com/MySecureHomelab/nines/wiki/Configuration).
@@ -172,9 +178,9 @@ The [wiki](https://github.com/MySecureHomelab/nines/wiki) covers every feature i
 
 | Getting started | Monitoring and alerting | Communication | Access and operations |
 | --- | --- | --- | --- |
-| [Installation](https://github.com/MySecureHomelab/nines/wiki/Installation) | [Monitors](https://github.com/MySecureHomelab/nines/wiki/Monitors) | [Incidents](https://github.com/MySecureHomelab/nines/wiki/Incidents) | [Users and roles](https://github.com/MySecureHomelab/nines/wiki/Users-and-Roles) |
+| [Installation](https://github.com/MySecureHomelab/nines/wiki/Installation) · [Helm chart](https://github.com/MySecureHomelab/nines/wiki/Helm-Chart) | [Monitors](https://github.com/MySecureHomelab/nines/wiki/Monitors) · [Probes](https://github.com/MySecureHomelab/nines/wiki/Probes) | [Incidents](https://github.com/MySecureHomelab/nines/wiki/Incidents) · [Integrations](https://github.com/MySecureHomelab/nines/wiki/Integrations) | [Users and roles](https://github.com/MySecureHomelab/nines/wiki/Users-and-Roles) |
 | [Configuration](https://github.com/MySecureHomelab/nines/wiki/Configuration) | [Auto-discovery](https://github.com/MySecureHomelab/nines/wiki/Auto-Discovery) · [Status and uptime](https://github.com/MySecureHomelab/nines/wiki/Status-and-Uptime) | [Maintenance](https://github.com/MySecureHomelab/nines/wiki/Maintenance) | [Authentication](https://github.com/MySecureHomelab/nines/wiki/Authentication) |
-| [Troubleshooting](https://github.com/MySecureHomelab/nines/wiki/Troubleshooting) | [Alerting](https://github.com/MySecureHomelab/nines/wiki/Alerting) | [Status pages](https://github.com/MySecureHomelab/nines/wiki/Status-Pages) | [Audit log](https://github.com/MySecureHomelab/nines/wiki/Audit-Log) |
+| [Troubleshooting](https://github.com/MySecureHomelab/nines/wiki/Troubleshooting) | [Alerting](https://github.com/MySecureHomelab/nines/wiki/Alerting) | [Status pages](https://github.com/MySecureHomelab/nines/wiki/Status-Pages) · [Subscribers](https://github.com/MySecureHomelab/nines/wiki/Subscribers) | [Audit log](https://github.com/MySecureHomelab/nines/wiki/Audit-Log) |
 | [Security](https://github.com/MySecureHomelab/nines/wiki/Security) | [Notification channels](https://github.com/MySecureHomelab/nines/wiki/Notification-Channels) | | [SLA reports](https://github.com/MySecureHomelab/nines/wiki/SLA-Reports) |
 | [Multi-instance](https://github.com/MySecureHomelab/nines/wiki/Multi-Instance) | [On-call](https://github.com/MySecureHomelab/nines/wiki/On-Call) | | [Backup and restore](https://github.com/MySecureHomelab/nines/wiki/Backup-and-Restore) |
 | [API](https://github.com/MySecureHomelab/nines/wiki/API) · [CLI](https://github.com/MySecureHomelab/nines/wiki/CLI) | | | [Metrics](https://github.com/MySecureHomelab/nines/wiki/Metrics) |
@@ -198,7 +204,7 @@ cargo clippy -p nines-server
 | `crates/nines-server/migrations` | SQL migrations (`NNNN_name.sql`), embedded at build time and applied at start-up |
 | `crates/nines-server/templates` | Server-rendered pages (askama) |
 | `crates/nines-server/assets` | CSS and dependency-free JavaScript |
-| `deploy/` | Agent deployment examples: Docker Compose, Kubernetes manifest with RBAC |
+| `deploy/` | Docker Compose, Kubernetes manifests (agent with RBAC, `NinesMonitor` CRD and examples), Helm chart |
 | `wiki/` | Documentation, mirrored to the GitHub wiki |
 | `openapi.yaml` | API specification |
 

@@ -85,7 +85,7 @@ enum AgentCmd {
         #[arg(long)]
         once: bool,
     },
-    /// Read `nines.io/*` annotations of Ingresses, HTTPRoutes and Services.
+    /// Read `nines.io/*` annotations of Ingresses, HTTPRoutes and Services, and NinesMonitor resources.
     Kubernetes {
         /// Source name shown in nines.
         #[arg(long, default_value = "k8s:cluster")]
@@ -524,7 +524,7 @@ fn run(cli: Cli) -> R<ExitCode> {
                 if !run.once {
                     println!("[{}] watching Docker, syncing every {}s", run.source, run.interval);
                 }
-                agent::sync_loop(&c, &run, &|| docker.collect())?;
+                agent::sync_loop(&c, &run, &|| docker.collect(), &|_| {})?;
             }
             AgentCmd::Kubernetes { source, namespace, api_server, kube_token, interval, once } => {
                 let run = agent::Run { source, interval: interval.max(5), once };
@@ -532,7 +532,7 @@ fn run(cli: Cli) -> R<ExitCode> {
                 if !run.once {
                     println!("[{}] watching Kubernetes, syncing every {}s", run.source, run.interval);
                 }
-                agent::sync_loop(&c, &run, &|| kube.collect())?;
+                agent::sync_loop(&c, &run, &|| kube.collect(), &|r| kube.write_status(r))?;
             }
         },
         Cmd::Api { method, path, data } => {

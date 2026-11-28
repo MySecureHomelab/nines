@@ -41,7 +41,11 @@ The file (`nines_backup: 1`) contains:
 | `oncall_schedules` | Name, rotation, start date, members by email. |
 
 Not included: users, API tokens, check history and aggregates, alerts,
-deliveries, incidents, maintenance windows, the audit log.
+deliveries, incidents, maintenance windows, the audit log,
+[integrations](Integrations), [probes](Probes) and the locations of apps
+(`local_check`, `probe_ids`, `quorum`), status page [subscribers](Subscribers).
+The `subscriptions` flag of a status page is exported but not imported: turn it
+on again after an import.
 
 ## Import
 

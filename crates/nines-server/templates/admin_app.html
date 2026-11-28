@@ -13,6 +13,7 @@
   </div>
   {% if shell.can_edit %}<div class="actions">
     <a class="btn" href="/admin/incidents/new?app={{ app.id }}">{% call ui::icon("zap") %}{% endcall %}Declare incident</a>
+    {% if app.check_type != "heartbeat" && app.enabled %}<form method="post" action="/admin/apps/{{ app.id }}/check"><button class="btn" type="submit" title="Run the check now and record it">{% call ui::icon("retry") %}{% endcall %}Check now</button></form>{% endif %}
     <a class="btn" href="/admin/apps/{{ app.id }}/edit">{% call ui::icon("edit") %}{% endcall %}Edit</a>
     <form method="post" action="/admin/apps/{{ app.id }}/toggle">
       <button class="btn" type="submit">{% if app.enabled %}{% call ui::icon("pause") %}{% endcall %}Pause{% else %}{% call ui::icon("play") %}{% endcall %}Resume{% endif %}</button>
@@ -60,6 +61,28 @@
   {% if let Some(dn) = app.dns_last %}<div class="meta meta-wide"><span class="label">Answer</span><span class="mono small ellipsis">{{ dn }}</span></div>{% endif %}
 </section>
 
+{% if !locations.is_empty() %}
+<section class="panel">
+  <header class="panel-head"><h2>Locations</h2><span class="label">{% if app.quorum == 0 %}down when a majority fails{% else if app.quorum == 1 %}down when any location fails{% else %}down when {{ app.quorum }} locations fail{% endif %}</span></header>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Location</th><th>Result</th><th class="num">HTTP</th><th class="num">Response</th><th>Detail</th><th>When</th></tr></thead>
+      <tbody>
+        {% for l in locations %}
+        <tr>
+          <td class="mono">{{ l.name }}</td>
+          <td>{% call ui::pill(l.status) %}{% endcall %}</td>
+          <td class="mono num">{% if let Some(h) = l.http_status %}{{ h }}{% else %}—{% endif %}</td>
+          <td class="mono num">{% if let Some(ms) = l.latency_ms %}{{ ms }} ms{% else %}—{% endif %}</td>
+          <td class="cell-wide"><span class="mono muted small ellipsis" title="{% if let Some(e) = l.error %}{{ e }}{% endif %}">{% if let Some(e) = l.error %}{{ e }}{% endif %}</span></td>
+          <td class="mono faint small"><time datetime="{{ l.checked_at.to_rfc3339() }}" data-rel>{{ l.checked_at.format("%H:%M") }}</time></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
 <section class="panel">
   <header class="panel-head"><h2>Response time</h2><span class="label">{{ chart_window }} · UTC</span></header>
   <div class="chart-wrap">{{ chart|safe }}</div>

@@ -1,0 +1,52 @@
+{{- $fullname := include "nines.fullname" . }}
+{{- $publicUrl := include "nines.server.publicUrl" . }}
+nines {{ .Chart.AppVersion }} is installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+{{- if .Values.server.enabled }}
+
+1. Open nines:
+{{- if $publicUrl }}
+     {{ $publicUrl }}
+{{- else }}
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $fullname }} 8080:{{ .Values.server.service.port }}
+     then http://localhost:8080 (set server.publicUrl or enable the Ingress for a public URL)
+{{- end }}
+
+2. On first start nines creates the admin {{ .Values.server.adminEmail }} with a random
+   password, printed once in the log:
+
+     kubectl -n {{ .Release.Namespace }} logs deploy/{{ $fullname }} | grep -A1 "Admin account created"
+{{- if gt (int .Values.server.replicaCount) 1 }}
+
+   With several replicas, search every server pod:
+
+     kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=server --tail=-1 | grep -A1 "Admin account created"
+{{- end }}
+
+   Sign in at /login and change it from Account.
+{{- if .Values.server.existingSecret }}
+
+3. SECRET_KEY comes from the Secret "{{ .Values.server.existingSecret }}". Never change it.
+{{- else }}
+
+3. SECRET_KEY is stored in the Secret "{{ $fullname }}" (kept on uninstall). Back it up
+   with your database dumps and never change it:
+
+     kubectl -n {{ .Release.Namespace }} get secret {{ $fullname }} -o jsonpath='{.data.SECRET_KEY}' | base64 -d
+{{- end }}
+{{- if gt (int .Values.server.replicaCount) 1 }}
+
+   {{ .Values.server.replicaCount }} replicas share one database: see the Multi-instance wiki page.
+{{- end }}
+{{- end }}
+{{- if .Values.agent.enabled }}
+
+Kubernetes agent: syncing as source {{ .Values.agent.source | default (printf "k8s:%s" .Release.Name) }} every {{ .Values.agent.interval }}s.
+     kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "nines.agent.fullname" . }}
+{{- end }}
+{{- range .Values.probes }}
+
+Probe {{ .name }}:
+     kubectl -n {{ $.Release.Namespace }} logs deploy/{{ include "nines.componentName" (list $ (printf "probe-%s" .name)) }}
+{{- end }}
+
+Documentation: https://github.com/MySecureHomelab/nines/wiki/Helm-Chart

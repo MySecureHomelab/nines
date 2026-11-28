@@ -75,6 +75,12 @@ before upgrading.
 The first push creates the package as private; make it public once from the
 package settings on GitHub.
 
+## Kubernetes
+
+The Helm chart in `deploy/helm/nines` installs the server, a bundled MariaDB or
+an external database, and optionally the Kubernetes agent and remote probes.
+See [Helm chart](Helm-Chart).
+
 ## Running from source
 
 Requires a recent stable Rust toolchain (edition 2024).
@@ -112,10 +118,15 @@ These are all the variables the server reads.
 | `OIDC_DEFAULT_ROLE` | `viewer` | Role of accounts created at their first SSO sign-in: `admin`, `editor`, `viewer` or `member`. Any other value falls back to `viewer`. |
 | `OIDC_AUTO_CREATE` | `true` | `false` refuses SSO sign-ins for emails that have no account yet. |
 | `OIDC_LABEL` | `SSO` | Text of the "Sign in with ..." button. |
+| `SMTP_URL` | empty | SMTP server for [status page subscribers](Subscribers), e.g. `smtps://user:pass@smtp.example.com:465` (TLS) or `smtp://user:pass@smtp.example.com:587?tls=required` (STARTTLS). Email subscriptions are offered when both `SMTP_URL` and `SMTP_FROM` are set. The [Email channel](Notification-Channels) does not use it. |
+| `SMTP_FROM` | empty | Sender of subscriber emails, e.g. `Status <status@example.com>`. |
 
 `compose.yml` forwards every variable above except `PORT`, `BIND_ADDR`,
 `OIDC_REDIRECT_URL` and `OIDC_AUTO_CREATE`; add them to the `server.environment`
 block if you need them.
+
+`nines-server probe` (a remote [probe](Probes)) reads none of these: only
+`NINES_URL`, `NINES_PROBE_TOKEN` and `RUST_LOG`.
 
 ## Reverse proxy
 

@@ -1,0 +1,87 @@
+{{- if .Values.agent.enabled }}
+{{- $a := .Values.agent }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "nines.agent.fullname" . }}
+  labels:
+    {{- include "nines.labels" (list . "agent") | nindent 4 }}
+spec:
+  # One agent per source: several replicas would only sync the same data twice.
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "nines.selectorLabels" (list . "agent") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nines.selectorLabels" (list . "agent") | nindent 8 }}
+      annotations:
+        checksum/secret: {{ $a.token | sha256sum }}
+        {{- with $a.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "nines.agent.serviceAccountName" . }}
+      # The agent reads the API server with the ServiceAccount token.
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: agent
+          image: {{ include "nines.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - nines
+            - agent
+            - kubernetes
+            - --source
+            - {{ $a.source | default (printf "k8s:%s" .Release.Name) | quote }}
+            - --interval
+            - {{ $a.interval | quote }}
+            {{- with $a.namespace }}
+            - --namespace
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            - name: NINES_URL
+              value: {{ $a.url | default (include "nines.server.internalUrl" .) | quote }}
+            - name: NINES_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ default (include "nines.agent.fullname" .) $a.existingSecret }}
+                  key: {{ ternary $a.existingSecretKey "NINES_TOKEN" (not (empty $a.existingSecret)) }}
+            {{- with $a.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with $a.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $a.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with $a.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $a.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -18,6 +18,7 @@ default page.
 | `/incidents/<id>`, `/s/<slug>/incidents/<id>` | Incident timeline. `404` unless the incident is public and touches an app of the page. |
 | `/incidents.atom`, `/s/<slug>/incidents.atom` | Atom feed of the last 50 public incidents. |
 | `/embed`, `/s/<slug>/embed` | Compact widget for iframes. |
+| `/subscribe`, `/s/<slug>/subscribe` | Subscription form, when the page accepts [subscribers](Subscribers). |
 | `/api/public/status?page=<slug>` | JSON summary. |
 | `/badge/<app id>/status.svg`, `/badge/<app id>/uptime.svg` | Per-app SVG badges. |
 
@@ -50,6 +51,7 @@ belong to one page only. Behind a reverse proxy, forward the original `Host`.
 | `history_days` | `30`, `60` or `90` | Number of daily uptime bars per app. |
 | `timezone` | `local` or `utc` | Show dates in the visitor's time zone or in UTC. |
 | `all_apps` | default on | Show every public app, or only the selected ones. |
+| `subscriptions` | default off | Let visitors subscribe to incidents and maintenance by email, Slack or webhook, and show a **Subscribe** link in the header. See [Subscribers](Subscribers). |
 
 ## Which apps appear
 
@@ -84,6 +86,17 @@ touch at least one app of that page.
   selects one day): the panel under the bars shows its uptime, estimated
   downtime and degraded time, and the number of days with issues. Escape or ×
   clears it; the page does not auto-refresh while a period is selected.
+
+## Subscriptions
+
+With `subscriptions` on, visitors subscribe from `/subscribe` (or
+`/s/<slug>/subscribe`) by email (double opt-in, needs `SMTP_URL` and
+`SMTP_FROM`), Slack or an HTTPS webhook, for all services of the page or a
+selection. They receive the page's public incidents (declaration, each update,
+resolution) and public maintenance windows (when scheduled ahead and when they
+start), in the page's language. Links in the messages need `PUBLIC_URL` or a
+custom domain. The page's **Subscribers** button in the admin lists them. Details
+in [Subscribers](Subscribers).
 
 ## Atom feed
 

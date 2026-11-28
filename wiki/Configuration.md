@@ -3,11 +3,13 @@
 nines has three layers of configuration:
 
 1. **Environment variables**, read at start-up: database, secret key, URLs, SSO,
-   metrics. See [Installation](Installation#environment-variables).
+   metrics, SMTP for subscribers. See [Installation](Installation#environment-variables).
 2. **Instance settings**, stored in the database and edited in **Admin › Settings**
    or with `PUT /api/settings` (admin).
 3. **Objects** managed in the admin or the [API](API): apps, groups, channels,
-   status pages, maintenance windows, on-call schedules, users.
+   status pages, maintenance windows, on-call schedules, users,
+   [integrations](Integrations), [probes](Probes) and status page
+   [subscribers](Subscribers).
 
 ## Instance settings
 
@@ -58,7 +60,10 @@ derived (SHA-256) from `SECRET_KEY`:
 
 - the configuration of every notification channel;
 - the configuration of every monitor (HTTP auth secrets, heartbeat push tokens);
-- TOTP secrets of users with 2FA.
+- TOTP secrets of users with 2FA;
+- the destinations of status page [subscribers](Subscribers) (email addresses,
+  Slack and webhook URLs);
+- the URL tokens of [integrations](Integrations).
 
 The API and the admin never return a stored secret: they show `********`.
 Sending `********` or an empty value back keeps the stored secret, so a form
@@ -66,8 +71,10 @@ can be re-submitted without retyping it.
 
 There is no key rotation. If `SECRET_KEY` changes, stored secrets can no
 longer be decrypted: channels lose their credentials (they must be re-entered),
-monitor configs fall back to defaults, and users with 2FA cannot complete
-sign-in until an admin resets their 2FA. Keep the key with your database
+monitor configs fall back to defaults, users with 2FA cannot complete
+sign-in until an admin resets their 2FA, messages to subscribers fail
+(`cannot decrypt the destination`), and subscription confirmation and
+unsubscribe links stop working. Keep the key with your database
 backups.
 
 ## Limits
@@ -78,3 +85,6 @@ backups.
 | HTML form body | 16 KB |
 | Status page logo | 512 KB, PNG, JPEG or WebP |
 | Raw check history returned by the API | 1000 per request |
+| Integration webhook body (`POST /hooks/{token}`) | 256 KB |
+| Subscriptions | 10 per client IP per hour, per instance |
+| Probe | 50 jobs per poll, 200 results per report |

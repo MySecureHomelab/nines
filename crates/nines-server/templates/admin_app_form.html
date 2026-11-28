@@ -99,13 +99,29 @@
     <li data-for-type="http tls">Degraded when the certificate expires sooner, down once expired. HTTPS checks track it automatically.</li>
     <li data-for-type="ping">Any packet loss is degraded, no reply at all is down.</li>
   </ul>
+  {% if probes.is_empty() %}<input type="hidden" name="local_check" value="on">{% else %}
+  <fieldset class="field locations" data-for-type="http tls tcp ping dns"><legend>Locations</legend>
+    <div class="check-row">
+      <label class="check"><input type="checkbox" name="local_check"{% if f.local_check.is_some() %} checked{% endif %}><span>Server</span></label>
+      {% for (id, name, on) in probes %}<label class="check"><input type="checkbox" name="probe_{{ id }}"{% if *on %} checked{% endif %}><span class="mono">{{ name }}</span></label>{% endfor %}
+    </div>
+    <label class="field quorum"><span>Down when</span><span class="input"><select name="quorum">
+      <option value="0"{% if f.quorum == "0" %} selected{% endif %}>a majority of locations fail</option>
+      {% for n in 1..=(probes.len() + 1) %}<option value="{{ n }}"{% if f.quorum == n.to_string() %} selected{% endif %}>{% if n == 1 %}any location fails{% else %}{{ n }} locations fail{% endif %}</option>{% endfor %}
+    </select></span></label>
+    <small class="faint">A failure seen from fewer locations than the quorum is degraded, with the locations that see it.</small>
+  </fieldset>
+  {% endif %}
   <label class="field"><span>Auto-declare incident</span><span class="input"><select name="auto_incident">
       {% for (v, l) in [("off", "Off · alerts only"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("critical", "Critical")] %}<option value="{{ v }}"{% if f.auto_incident == *v %} selected{% endif %}>{{ l }}</option>{% endfor %}
     </select></span>
     <small class="faint">When an alert opens, declare an incident with this severity (or attach to the open one). It resolves itself when the app is back.</small></label>
   <label class="check"><input type="checkbox" name="public"{% if f.public.is_some() %} checked{% endif %}><span>Visible on status pages</span></label>
   <label class="check"><input type="checkbox" name="enabled"{% if enabled %} checked{% endif %}><span>Monitoring enabled</span></label>
+  <div class="test-result" data-test-result hidden aria-live="polite"></div>
   <div class="form-foot">
+    <button class="btn" type="button" data-test="/admin/apps/test{% if let Some(id) = edit_id %}?id={{ id }}{% endif %}" data-for-type="http tls tcp ping dns">{% call ui::icon("activity") %}{% endcall %}Test</button>
+    <span class="grow"></span>
     <a class="btn btn-ghost" href="{% if let Some(id) = edit_id %}/admin/apps/{{ id }}{% else %}/admin/apps{% endif %}">Cancel</a>
     <button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}{% if edit_id.is_some() %}Save changes{% else %}Create app{% endif %}</button>
   </div>

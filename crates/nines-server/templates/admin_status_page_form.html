@@ -6,6 +6,7 @@
   <div class="min0"><a class="back small" href="/admin/status-pages">{% call ui::icon("back") %}{% endcall %}Status pages</a><h1>{% if id.is_some() %}{{ f.title }}{% else %}New status page{% endif %}</h1></div>
   {% if let Some(pid) = id %}
   <div class="actions">
+    <a class="btn" href="/admin/status-pages/{{ pid }}/subscribers">{% call ui::icon("mail") %}{% endcall %}Subscribers</a>
     <a class="btn" href="{% if is_default %}/{% else %}/s/{{ f.slug }}{% endif %}" target="_blank" rel="noopener">{% call ui::icon("external") %}{% endcall %}Open</a>
     {% if !is_default %}<form method="post" action="/admin/status-pages/{{ pid }}/delete" data-confirm="Delete this status page?"><button class="btn btn-danger" type="submit">{% call ui::icon("trash") %}{% endcall %}Delete</button></form>{% endif %}
   </div>
@@ -59,6 +60,7 @@
       <label class="check"><input type="checkbox" name="show_uptime"{% if f.show_uptime %} checked{% endif %}><span>Show uptime percentages</span></label>
       <label class="check"><input type="checkbox" name="show_latency"{% if f.show_latency %} checked{% endif %}><span>Show average response time</span></label>
       <label class="check"><input type="checkbox" name="hide_powered"{% if f.hide_powered %} checked{% endif %}><span>Hide “Powered by nines”</span></label>
+      <label class="check"><input type="checkbox" name="subscriptions"{% if f.subscriptions %} checked{% endif %}><span>Let visitors subscribe to updates (email, Slack, webhook)</span></label>
       <div class="grid-2">
         <label class="field"><span>History</span><span class="input"><select name="history_days">{% for d in [30, 60, 90] %}<option value="{{ d }}"{% if f.history_days == *d %} selected{% endif %}>{{ d }} days</option>{% endfor %}</select></span></label>
         <label class="field"><span>Dates</span><span class="input"><select name="timezone"><option value="local"{% if f.timezone == "local" %} selected{% endif %}>Visitor's time zone</option><option value="utc"{% if f.timezone == "utc" %} selected{% endif %}>UTC</option></select></span></label>

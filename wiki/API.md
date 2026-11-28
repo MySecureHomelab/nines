@@ -1,9 +1,9 @@
 # API
 
 Everything the admin can do with apps, alerts, channels, incidents, maintenance,
-on-call, users, tokens, reports, backup and settings is available as a JSON API
-under `/api`. Status page management, 2FA enrolment and logo upload are only in
-the web admin.
+on-call, users, tokens, reports, backup, settings, integrations, probes and
+status page subscribers is available as a JSON API under `/api`. Status page
+management, 2FA enrolment and logo upload are only in the web admin.
 
 The full reference is the OpenAPI 3.1 file at the root of the repository:
 **[openapi.yaml](https://github.com/MySecureHomelab/nines/blob/main/openapi.yaml)**.
@@ -44,11 +44,12 @@ API tokens are refused (`403`) on any method other than `GET` and `HEAD`.
 
 | Minimum role | Operations |
 | --- | --- |
-| public | `POST /api/auth/register` (with `ALLOW_REGISTER`), `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/public/status`, `GET/POST /push/{token}`, `GET /health` |
+| public | `POST /api/auth/register` (with `ALLOW_REGISTER`), `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/public/status`, `GET/POST /push/{token}`, `POST /hooks/{token}`, `GET /health` |
+| probe token | `GET /api/probe/jobs`, `POST /api/probe/results` (bearer `nprobe_...`, see [Probes](Probes)) |
 | any signed-in user | `GET /api/auth/me`, `PUT /api/auth/password` |
 | viewer | every `GET` on groups, apps, checks, notification kinds, channels, alerts, deliveries, incidents, maintenances, on-call, SLA reports, settings; `GET/POST /api/tokens`, `DELETE /api/tokens/{id}` |
-| editor | write operations on groups, apps, incidents and their updates, maintenances, on-call; `POST /api/alerts/{id}/ack`; `POST /api/deliveries/{id}/retry` |
-| admin | channels (`POST`, `PUT`, `DELETE`, test), users, `GET /api/audit`, `GET/POST /api/backup`, `PUT /api/settings` |
+| editor | write operations on groups, apps, incidents and their updates, maintenances, on-call; `POST /api/apps/{id}/check`; `POST /api/sync`; `POST /api/alerts/{id}/ack`; `POST /api/deliveries/{id}/retry`; `GET/POST /api/inbound-hooks`, `DELETE /api/inbound-hooks/{id}` |
+| admin | channels (`POST`, `PUT`, `DELETE`, test), users, `GET /api/audit`, `GET/POST /api/backup`, `PUT /api/settings`, `GET/POST /api/probes`, `DELETE /api/probes/{id}`, `GET /api/subscribers`, `DELETE /api/subscribers/{id}` |
 
 Each operation in `openapi.yaml` carries its minimum role in `x-min-role`.
 
@@ -111,6 +112,26 @@ curl -s "$NINES/api/alerts?state=active" -H "Authorization: Bearer $NINES_TOKEN"
 curl -s -X POST "$NINES/api/alerts/42/ack" -H "Authorization: Bearer $NINES_TOKEN"
 ```
 
+Run a check now and record it (see [Monitors](Monitors#test-and-check-now)):
+
+```bash
+curl -s -X POST "$NINES/api/apps/3/check" -H "Authorization: Bearer $NINES_TOKEN"
+```
+
+Check an app from the server and two [probes](Probes), down when two agree:
+
+```bash
+curl -s -X PATCH "$NINES/api/apps/3" -H "Authorization: Bearer $NINES_TOKEN" \
+  -H "Content-Type: application/json" -d '{"local_check":true,"probe_ids":[1,2],"quorum":2}'
+```
+
+Create an Alertmanager [integration](Integrations) and print its URL:
+
+```bash
+curl -s -X POST "$NINES/api/inbound-hooks" -H "Authorization: Bearer $NINES_TOKEN" \
+  -H "Content-Type: application/json" -d '{"name":"Prometheus","kind":"alertmanager"}' | jq -r .url
+```
+
 Last 20 checks of an app:
 
 ```bash
@@ -127,7 +148,8 @@ curl -s "$NINES/api/reports/sla?month=2026-10&format=csv" \
 More examples per feature: [Monitors](Monitors), [Notification channels](Notification-Channels#api-example),
 [Incidents](Incidents#manual-incidents), [Maintenance](Maintenance#api),
 [On-call](On-Call#api), [Users and roles](Users-and-Roles#managing-users),
-[Backup and restore](Backup-and-Restore).
+[Backup and restore](Backup-and-Restore), [Auto-discovery](Auto-Discovery#sync-api),
+[Subscribers](Subscribers#api), [Integrations](Integrations#api), [Probes](Probes#api).
 
 ## Public endpoints
 
@@ -135,5 +157,7 @@ More examples per feature: [Monitors](Monitors), [Notification channels](Notific
 | --- | --- |
 | `GET /api/public/status?page=<slug>` | Status summary as JSON, CORS `*`. See [Status pages](Status-Pages#json). |
 | `GET/POST /push/{token}` | Heartbeat push. See [Monitors](Monitors#push-url). |
+| `POST /hooks/{token}` | Alerts from Alertmanager, Grafana or generic JSON. See [Integrations](Integrations#receiving-alerts). |
+| `GET/POST /subscribe`, `/s/{slug}/subscribe`, `/subscribe/confirm/{id}/{sig}`, `GET/POST /unsubscribe/{id}/{sig}` | Subscription pages (HTML). See [Subscribers](Subscribers). |
 | `GET /health` | Liveness and database check. |
 | `GET /metrics` | Prometheus, with `METRICS_TOKEN`. See [Metrics](Metrics). |

@@ -1,0 +1,19 @@
+apiVersion: v2
+name: nines
+description: Self-hosted status pages and uptime monitoring, with an optional bundled MariaDB, Kubernetes auto-discovery agent and remote probes.
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+home: https://github.com/MySecureHomelab/nines
+sources:
+  - https://github.com/MySecureHomelab/nines
+maintainers:
+  - name: MySecureHomelab
+    url: https://github.com/MySecureHomelab
+keywords:
+  - status-page
+  - uptime
+  - monitoring
+  - incidents
+  - self-hosted
+kubeVersion: ">=1.23.0-0"

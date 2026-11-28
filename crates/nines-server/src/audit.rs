@@ -89,6 +89,13 @@ fn label(method: &Method, pattern: &str, status: u16) -> String {
         ("POST", "/admin/status-pages/{id}/logo/delete") => "Removed status page logo",
         ("POST", "/admin/backup/import") | ("POST", "/api/backup") => "Imported backup",
         ("POST", "/api/sync") => "Synced declared monitors",
+        ("POST", "/admin/integrations") | ("POST", "/api/inbound-hooks") => "Created integration",
+        ("POST", "/admin/probes") | ("POST", "/api/probes") => "Created probe",
+        ("POST", "/admin/probes/{id}/delete") | ("DELETE", "/api/probes/{id}") => "Deleted probe",
+        ("POST", "/admin/integrations/{id}/delete") | ("DELETE", "/api/inbound-hooks/{id}") => "Deleted integration",
+        ("POST", "/admin/status-pages/{id}/subscribers/{sid}/delete") | ("DELETE", "/api/subscribers/{id}") => "Removed subscriber",
+        ("POST", "/admin/apps/{id}/check") | ("POST", "/api/apps/{id}/check") => "Ran check now",
+        ("POST", "/admin/apps/test") => "Tested app settings",
         ("POST", "/admin/users/{id}/reset-2fa") => "Reset user 2FA",
         ("POST", "/account/tokens/{id}/delete") | ("DELETE", "/api/tokens/{id}") => {
             "Revoked API token"
@@ -120,7 +127,9 @@ pub async fn middleware(
             "/register",
         ]
         .iter()
-        .any(|p| path.starts_with(p));
+        .any(|p| path.starts_with(p))
+        // Rapports des sondes : machine à machine, toutes les quelques secondes.
+        && !path.starts_with("/api/probe/");
     if !tracked {
         return next.call(req).await;
     }

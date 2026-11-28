@@ -20,6 +20,7 @@ mod crypto;
 mod discovery;
 mod error;
 mod i18n;
+mod inbound;
 mod incidents;
 mod maintenance;
 mod monitors;
@@ -31,8 +32,10 @@ mod pages;
 mod pages_alerting;
 mod pages_incidents;
 mod pages_platform;
+mod probes;
 mod settings;
 mod status_pages;
+mod subscribers;
 mod svg;
 mod tokens;
 mod totp;
@@ -43,6 +46,11 @@ async fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
+
+    // Mode sonde : exécute les checks d'un serveur distant, sans base ni SECRET_KEY.
+    if env::args().nth(1).as_deref() == Some("probe") {
+        return probes::run_probe().await;
+    }
 
     if let Err(e) = crypto::init() {
         eprintln!("fatal: {e}");
@@ -73,6 +81,7 @@ async fn main() -> std::io::Result<()> {
 
     checker::spawn(pool.clone());
     notify::spawn_worker(pool.clone());
+    subscribers::spawn_worker(pool.clone());
     if let Err(e) = ops::housekeeping(&pool).await {
         tracing::error!("initial housekeeping failed: {e}");
     }
@@ -87,10 +96,12 @@ async fn main() -> std::io::Result<()> {
 
     let pool = Data::new(pool);
     let limiter = Data::new(auth::LoginLimiter::default());
+    let sub_limiter = Data::new(subscribers::SubscribeLimiter::default());
     HttpServer::new(move || {
         App::new()
             .app_data(pool.clone())
             .app_data(limiter.clone())
+            .app_data(sub_limiter.clone())
             // Corps JSON invalide -> même format d'erreur que le reste de l'API.
             .app_data(
                 web::JsonConfig::default()
@@ -122,6 +133,13 @@ async fn main() -> std::io::Result<()> {
             .route("/", web::get().to(status_pages::status))
             .route("/incidents.atom", web::get().to(status_pages::atom))
             .route("/embed", web::get().to(status_pages::embed))
+            .route("/subscribe", web::get().to(subscribers::form_default))
+            .route("/subscribe", web::post().to(subscribers::submit_default))
+            .route("/subscribe/confirm/{id}/{sig}", web::get().to(subscribers::confirm))
+            .route("/unsubscribe/{id}/{sig}", web::get().to(subscribers::unsubscribe_page))
+            .route("/unsubscribe/{id}/{sig}", web::post().to(subscribers::unsubscribe))
+            .route("/s/{slug}/subscribe", web::get().to(subscribers::form_slug))
+            .route("/s/{slug}/subscribe", web::post().to(subscribers::submit_slug))
             .route("/s/{slug}", web::get().to(status_pages::status_slug))
             .route("/s/{slug}/incidents", web::get().to(status_pages::history_slug))
             .route("/s/{slug}/incidents.atom", web::get().to(status_pages::atom_slug))
@@ -137,6 +155,7 @@ async fn main() -> std::io::Result<()> {
             .route("/health", web::get().to(health))
             .route("/push/{token}", web::get().to(apps::push))
             .route("/push/{token}", web::post().to(apps::push))
+            .route("/hooks/{token}", web::post().to(inbound::receive))
             .route("/assets/{file}", web::get().to(pages::asset))
             .route("/favicon.ico", web::get().to(|| async { HttpResponse::Found().insert_header(("Location", "/assets/logo.svg")).finish() }))
             .route("/login", web::get().to(pages::login_page))
@@ -163,6 +182,8 @@ async fn main() -> std::io::Result<()> {
                     .route("/apps/{id}/edit", web::get().to(pages::app_edit))
                     .route("/apps/{id}/edit", web::post().to(pages::app_update))
                     .route("/apps/{id}/toggle", web::post().to(pages::app_toggle))
+                    .route("/apps/{id}/check", web::post().to(pages::app_check_now))
+                    .route("/apps/test", web::post().to(pages::app_test))
                     .route("/apps/{id}/delete", web::post().to(pages::app_delete))
                     .route("/groups", web::get().to(pages::groups))
                     .route("/groups", web::post().to(pages::group_create))
@@ -198,6 +219,14 @@ async fn main() -> std::io::Result<()> {
                     .route("/status-pages/new", web::post().to(status_pages::admin_create))
                     .route("/status-pages/{id}", web::get().to(status_pages::admin_edit))
                     .route("/status-pages/{id}", web::post().to(status_pages::admin_update))
+                    .route("/status-pages/{id}/subscribers", web::get().to(subscribers::admin_page))
+                    .route("/integrations", web::get().to(inbound::admin_page))
+                    .route("/probes", web::get().to(probes::admin_page))
+                    .route("/probes", web::post().to(probes::admin_create))
+                    .route("/probes/{id}/delete", web::post().to(probes::admin_delete))
+                    .route("/integrations", web::post().to(inbound::admin_create))
+                    .route("/integrations/{id}/delete", web::post().to(inbound::admin_delete))
+                    .route("/status-pages/{id}/subscribers/{sid}/delete", web::post().to(subscribers::admin_delete))
                     .route("/status-pages/{id}/default", web::post().to(status_pages::admin_default))
                     .route("/status-pages/{id}/delete", web::post().to(status_pages::admin_delete))
                     .route("/status-pages/{id}/logo", web::post().to(status_pages::admin_logo))
@@ -242,6 +271,7 @@ async fn main() -> std::io::Result<()> {
                     .route("/apps/{id}", web::patch().to(apps::update_app))
                     .route("/apps/{id}", web::delete().to(apps::delete_app))
                     .route("/apps/{id}/checks", web::get().to(apps::list_checks))
+                    .route("/apps/{id}/check", web::post().to(apps::check_app))
                     .route("/notification-kinds", web::get().to(channels::api_kinds))
                     .route("/channels", web::get().to(channels::api_list))
                     .route("/channels", web::post().to(channels::api_create))
@@ -283,6 +313,16 @@ async fn main() -> std::io::Result<()> {
                     .route("/backup", web::post().to(ops::api_import))
                     .route("/settings", web::get().to(settings::get_settings))
                     .route("/settings", web::put().to(settings::put_settings))
+                    .route("/subscribers", web::get().to(subscribers::api_list))
+                    .route("/inbound-hooks", web::get().to(inbound::api_list))
+                    .route("/probe/jobs", web::get().to(probes::jobs))
+                    .route("/probe/results", web::post().to(probes::results))
+                    .route("/probes", web::get().to(probes::api_list))
+                    .route("/probes", web::post().to(probes::api_create))
+                    .route("/probes/{id}", web::delete().to(probes::api_delete))
+                    .route("/inbound-hooks", web::post().to(inbound::api_create))
+                    .route("/inbound-hooks/{id}", web::delete().to(inbound::api_delete))
+                    .route("/subscribers/{id}", web::delete().to(subscribers::api_delete))
                     .route("/sync", web::post().to(discovery::api_sync))
                     .default_service(web::to(|| async {
                         Err::<HttpResponse, _>(error::ApiError::NotFound)

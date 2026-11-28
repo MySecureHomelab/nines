@@ -1,0 +1,47 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Subscribers · {{ page.title }} · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <a class="back small" href="/admin/status-pages/{{ page.id }}">{% call ui::icon("back") %}{% endcall %}{{ page.title }}</a>
+    <h1>Subscribers</h1>
+  </div>
+</header>
+{% if !page.subscriptions %}
+<p class="note small">Subscriptions are turned off for this page. Turn them on in its settings to show the Subscribe link to visitors.</p>
+{% endif %}
+{% if !email %}
+<p class="note small">Email subscriptions need <code>SMTP_URL</code> and <code>SMTP_FROM</code>. Without them, visitors can subscribe with Slack or a webhook only.</p>
+{% endif %}
+<div class="stats stats-4">
+  <div class="stat"><span class="label">Subscribers</span><strong>{{ rows.len() }}</strong><span class="mono faint small">all kinds</span></div>
+  <div class="stat"><span class="label">Confirmed</span><strong class="tone-up">{{ confirmed }}</strong><span class="mono faint small">receive updates</span></div>
+  <div class="stat"><span class="label">Sent · 30d</span><strong>{{ sent_30d }}</strong><span class="mono faint small">messages</span></div>
+  <div class="stat"><span class="label">Failed · 30d</span><strong{% if failed_30d > 0 %} class="tone-down"{% endif %}>{{ failed_30d }}</strong><span class="mono faint small">after all retries</span></div>
+</div>
+<section class="panel">
+  <header class="panel-head"><h2>{{ rows.len() }} {% if rows.len() == 1 %}subscriber{% else %}subscribers{% endif %}</h2><span class="label">Destinations are stored encrypted and shown masked</span></header>
+  {% if rows.is_empty() %}
+  {% call ui::empty("mail", "No subscribers yet", "Visitors subscribe from the status page; incidents and maintenance reach them by email, Slack or webhook.", "") %}{% endcall %}
+  {% else %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Destination</th><th>Kind</th><th>Services</th><th>State</th><th>Since</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="mono small">{{ r.target }}</td>
+          <td class="small">{% if r.kind == "email" %}Email{% else if r.kind == "slack" %}Slack{% else %}Webhook{% endif %}</td>
+          <td class="small muted">{% if r.all_apps %}All{% else %}Selected{% endif %}</td>
+          <td>{% if r.confirmed_at.is_some() %}<span class="pill pill-up"><i></i>Confirmed</span>{% else %}<span class="pill pill-pending"><i></i>Awaiting confirmation</span>{% endif %}</td>
+          <td class="mono faint small"><time datetime="{{ r.created_at.to_rfc3339() }}" data-rel>{{ r.created_at.format("%Y-%m-%d") }}</time></td>
+          <td class="right"><form method="post" action="/admin/status-pages/{{ page.id }}/subscribers/{{ r.id }}/delete" data-confirm="Remove this subscriber?"><button class="btn-icon danger" type="submit" title="Remove" aria-label="Remove subscriber {{ r.id }}">{% call ui::icon("trash") %}{% endcall %}</button></form></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

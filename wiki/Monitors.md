@@ -32,13 +32,54 @@ fields.
 | `expected_status` | `200` | 100 to 599 | HTTP only: the accepted code when `config.accepted` is empty. |
 | `alert_after` | `2` | 1 to 20 | Consecutive failures before the app is `down` and an alert opens; earlier ones show as `degraded`. See [failure tolerance](Status-and-Uptime#failure-tolerance). |
 | `auto_incident` | `off` | `off`, `low`, `medium`, `high`, `critical` | Declare an incident of this severity when an alert opens. See [Incidents](Incidents#automatic-incidents). |
+| `local_check` | `true` | | The nines server checks the app. See [Probes](Probes#choosing-the-locations-of-an-app). |
+| `probe_ids` | `[]` | ids of [probes](Probes) | Probes that also (or instead) check the app. Returned by `GET /api/apps/{id}` only. |
+| `quorum` | `0` | 0 to 10 | With several locations: how many must see the app down for it to be down. `0` is the majority. |
 
 ### Scheduling
 
 A scheduler wakes up every 2 seconds and runs every enabled app whose next
 check is due. The next check is booked *before* the check runs, so a slow check
 is never started twice. Saving an app (create or edit) schedules a check right
-away.
+away. Apps checked from [probes](Probes) are also scheduled by each probe; the
+results of all locations are combined by quorum.
+
+### Test and Check now
+
+| Button | Where | What it does |
+| --- | --- | --- |
+| **Test** | App form (new or edit), HTTP, TLS, TCP, ping and DNS | Runs one attempt from the server with the values in the form, saved or not, and shows the result under the form: status, HTTP status, response time, certificate expiry or DNS answer, and the error. Nothing is recorded and no alert is opened. Masked secrets (`********`) reuse the stored ones. `retries` and probes are not used. Invalid values show the validation error instead. |
+| **Check now** | App page (not for heartbeats or paused apps) | Runs the check from the server, with its retries, and records it like a scheduled check: history, status, uptime and alerting. The next scheduled check is not moved. For an app checked by [probes](Probes) only, the result is shown but not recorded. A paused app is refused (`400`). |
+
+Both need the editor role. In the API, `POST /api/apps/{id}/check` is
+**Check now** and returns the result of the run:
+
+```bash
+curl -s -X POST "$NINES/api/apps/3/check" -H "Authorization: Bearer $NINES_TOKEN"
+```
+
+```json
+{
+  "status": "down",
+  "http_status": 503,
+  "latency_ms": 212,
+  "metric": null,
+  "error": "unexpected status 503 (accepted: 2xx)",
+  "error_detail": "unexpected status 503 (accepted: 2xx)",
+  "cert_expires_at": null,
+  "dns_answer": null
+}
+```
+
+`error` is the readable cause (`Connection refused`, `DNS lookup failed`...)
+and `error_detail` the full message. These are the values of this run; the
+recorded check can differ, for example `degraded` with
+`unconfirmed failure 1/2` (see
+[failure tolerance](Status-and-Uptime#failure-tolerance)) or the combined
+result of several [locations](Probes#quorum). For a heartbeat whose last push is
+on time, nothing is recorded and the answer is
+`{"status": "up", "error": null, "note": "heartbeat on time: nothing to check"}`;
+a late heartbeat records its `down` check.
 
 ### Results
 

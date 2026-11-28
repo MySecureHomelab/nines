@@ -135,6 +135,7 @@ fn validate(i: &Input) -> ApiResult<String> {
 
 pub async fn save(pool: &MySqlPool, id: Option<u64>, i: &Input, author: u64) -> ApiResult<u64> {
     let title = validate(i)?;
+    let created = id.is_none();
     let mut tx = pool.begin().await?;
     let id = match id {
         Some(id) => {
@@ -151,6 +152,8 @@ pub async fn save(pool: &MySqlPool, id: Option<u64>, i: &Input, author: u64) -> 
                 return Err(ApiError::NotFound);
             }
             sqlx::query("DELETE FROM maintenance_apps WHERE maintenance_id = ?").bind(id).execute(&mut *tx).await?;
+            // Fenêtre repoussée dans le futur : son début sera de nouveau annoncé.
+            sqlx::query("UPDATE maintenances SET start_announced = FALSE WHERE id = ? AND starts_at > NOW(3)").bind(id).execute(&mut *tx).await?;
             id
         }
         None => sqlx::query("INSERT INTO maintenances (title, message, starts_at, ends_at, public, created_by) VALUES (?, ?, ?, ?, ?, ?)")
@@ -170,6 +173,10 @@ pub async fn save(pool: &MySqlPool, id: Option<u64>, i: &Input, author: u64) -> 
             .bind(app)
             .execute(&mut *tx)
             .await?;
+    }
+    // Planifiée à l'avance : annoncée aux abonnés maintenant ; son début le sera par le worker.
+    if created && i.starts_at > chrono::Utc::now() {
+        crate::subscribers::on_maintenance(&mut tx, id, "scheduled").await?;
     }
     tx.commit().await?;
     Ok(id)

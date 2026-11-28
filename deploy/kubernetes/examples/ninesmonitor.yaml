@@ -1,0 +1,55 @@
+# Example NinesMonitor resources. Requires the CRD (crds/ninesmonitor.yaml) and
+# the nines Kubernetes agent (Helm chart: agent.enabled=true).
+#   kubectl apply -f deploy/kubernetes/examples/ninesmonitor.yaml
+#   kubectl get nm -n shop
+apiVersion: nines.io/v1alpha1
+kind: NinesMonitor
+metadata:
+  name: shop-api
+  namespace: shop
+spec:
+  name: Shop API
+  type: http
+  target: https://shop.example.com/health
+  group: Production
+  interval: 30
+  timeout: 10
+  retries: 1
+  degradedMs: 800
+  alertAfter: 2
+  expectedStatus: 200
+  public: true
+  publicName: Shop
+  description: Checkout and catalogue API.
+  autoIncident: medium
+  config:
+    method: GET
+    json_path: $.status
+    json_expected: ok
+    auth: bearer
+  # Bearer token read by the agent (needs agent.rbac.readSecrets=true).
+  authSecretRef:
+    name: shop-health-token
+    key: token
+---
+apiVersion: nines.io/v1alpha1
+kind: NinesMonitor
+metadata:
+  name: shop-db
+  namespace: shop
+spec:
+  type: tcp
+  target: shop-db.shop.svc.cluster.local:5432
+  group: Production
+---
+apiVersion: nines.io/v1alpha1
+kind: NinesMonitor
+metadata:
+  name: nightly-backup
+  namespace: shop
+spec:
+  name: Nightly backup
+  type: heartbeat
+  interval: 86400
+  config:
+    grace_seconds: 1800

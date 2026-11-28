@@ -19,14 +19,20 @@ on your deployment.
 ## Secrets
 
 - **Encryption at rest:** channel configs, monitor configs (HTTP auth secrets,
-  heartbeat tokens) and TOTP secrets are encrypted with AES-256-GCM, with a random
+  heartbeat tokens), TOTP secrets, subscriber destinations (email addresses,
+  Slack and webhook URLs) and integration URL tokens are encrypted with
+  AES-256-GCM, with a random
   96-bit nonce per value and a key derived from `SECRET_KEY` (SHA-256). The
   server refuses to start without a key of at least 32 characters.
 - **Never echoed:** the API and the admin return `********` for secrets. Heartbeat
-  push tokens are visible to editors and admins only.
+  push tokens and integration URLs are visible to editors and admins only.
+  Subscriber destinations are only shown masked (`a••••@example.com`,
+  `hooks.slack.com/…`), to admins.
 - **Hashed credentials:** passwords use Argon2; session tokens, API tokens, 2FA
-  challenges, OIDC states and heartbeat push tokens are stored as SHA-256 hashes.
-  API tokens and new users' passwords are shown once.
+  challenges, OIDC states, heartbeat push tokens, probe tokens and integration
+  tokens are stored as SHA-256 hashes (integration tokens also encrypted, to be
+  shown again). API tokens, probe tokens and new users' passwords are shown
+  once.
 - Backup exports keep channel and monitor configs encrypted.
 
 ## Authentication
@@ -81,6 +87,16 @@ Monitors and channels make requests from the server's network position:
   network, or run nines where it cannot reach sensitive internal services.
 - Channel URLs (webhooks, ntfy, Gotify, Apprise, Signal, Matrix) are set by admins.
 - `ignore_tls` on an HTTP monitor accepts any certificate for that monitor only.
+- **Subscriber webhooks** are set by anonymous visitors, so they are guarded
+  against server-side request forgery: `https://` only, no user info in the
+  URL, no redirects followed, and the host must resolve only to public
+  addresses (private, loopback, link-local, unspecified, CGNAT `100.64.0.0/10`, IPv6 unique-local
+  and IPv4 documentation ranges are refused, IPv4-mapped IPv6 included). The check
+  runs at subscription and again before every send. Slack subscriptions accept
+  `https://hooks.slack.com/` only.
+- **Probes** receive the configs of the apps assigned to them, HTTP auth
+  secrets included, in clear: run them on trusted hosts and point `NINES_URL`
+  at HTTPS. See [Probes](Probes#security).
 
 ## Webhook authenticity
 
@@ -88,13 +104,29 @@ Set a signing secret on webhook channels and verify
 `X-Nines-Signature: sha256=<HMAC-SHA256(secret, body)>` on receipt; see
 [Notification channels](Notification-Channels#webhook-payload).
 
+## Signed links
+
+Subscription confirmation and unsubscribe links
+(`/subscribe/confirm/<id>/<sig>`, `/unsubscribe/<id>/<sig>`) carry an
+HMAC-SHA256 signature (128 bits, hex) of the action and the subscriber id. Its
+key is derived from `SECRET_KEY` and differs from the encryption key; signatures
+are compared in constant time. Nothing is stored, ids cannot be enumerated, and
+changing `SECRET_KEY` invalidates every link.
+
 ## Public surface
 
 Without authentication, anyone can read: status pages, incident history of
 public incidents, the Atom feed, the embed, `/api/public/status`, badges of
 public apps, `/health`. Non-public apps, private incidents and maintenance
 windows never appear there, and public incident timelines hide their authors.
-`/push/{token}` accepts writes from anyone holding a token.
+`/push/{token}` accepts writes from anyone holding a token, and so does
+`/hooks/{token}`: an [integration](Integrations) URL is a credential that can
+open and resolve incidents, possibly public ones. Treat it like a password and
+delete the integration if it leaks. The subscription form is public too: it
+checks the `Origin` header, is limited to 10 submissions per IP per hour, sends
+email only after double opt-in, and only sends to Slack or webhook destinations
+that accept a welcome message. Probe endpoints (`/api/probe/*`) accept only
+probe tokens (`nprobe_...`), which give access to nothing else.
 
 ## Audit
 

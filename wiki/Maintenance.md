@@ -38,6 +38,10 @@ window). See [Alerting](Alerting#maintenance-suppression).
 Status pages list public windows that are in progress or upcoming and touch at
 least one app of the page, with their apps, times and message.
 
+Public windows are also sent to the page's [subscribers](Subscribers): once
+when the window is created with a start in the future, and once when it
+starts.
+
 ## Ending early
 
 **End now** in the admin sets the end of an in-progress window to the current

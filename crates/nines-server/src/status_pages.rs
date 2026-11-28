@@ -48,6 +48,7 @@ pub struct StatusPage {
     pub history_days: u16,
     pub timezone: String,
     pub all_apps: bool,
+    pub subscriptions: bool,
     pub is_default: bool,
 }
 
@@ -56,7 +57,7 @@ macro_rules! page_select {
         concat!(
             "SELECT id, slug, title, tagline, background, domain, CAST(language AS CHAR) AS language, accent,
                     logo IS NOT NULL AS has_logo, header_links, footer_links, hide_powered, show_uptime, show_latency,
-                    history_days, CAST(timezone AS CHAR) AS timezone, all_apps, is_default FROM status_pages ",
+                    history_days, CAST(timezone AS CHAR) AS timezone, all_apps, subscriptions, is_default FROM status_pages ",
             $tail
         )
     };
@@ -96,6 +97,20 @@ pub async fn fetch(pool: &MySqlPool, id: u64) -> ApiResult<StatusPage> {
         .bind(id)
         .fetch_one(pool)
         .await?)
+}
+
+pub async fn by_id(pool: &MySqlPool, id: u64) -> ApiResult<StatusPage> {
+    fetch(pool, id).await
+}
+
+/// Pages qui acceptent des abonnés.
+pub async fn subscribable(conn: &mut sqlx::MySqlConnection) -> Result<Vec<StatusPage>, sqlx::Error> {
+    sqlx::query_as(page_select!("WHERE subscriptions")).fetch_all(conn).await
+}
+
+/// (id, nom public) des apps affichées par la page, pour choisir ses abonnements.
+pub async fn public_apps(pool: &MySqlPool, p: &StatusPage) -> Result<Vec<(u64, String)>, sqlx::Error> {
+    Ok(page_apps(pool, p).await?.into_iter().map(|a| (a.id, a.public_name.unwrap_or(a.name))).collect())
 }
 
 async fn by_slug(pool: &MySqlPool, slug: &str) -> Result<Option<StatusPage>, sqlx::Error> {
@@ -205,10 +220,11 @@ pub struct Chrome {
     pub footer: Vec<Link>,
     pub hide_powered: bool,
     pub utc: bool,
+    pub subscriptions: bool,
 }
 
 impl Chrome {
-    fn of(p: &StatusPage, base: &str) -> Self {
+    pub(crate) fn of(p: &StatusPage, base: &str) -> Self {
         Self {
             id: p.id,
             title: p.title.clone(),
@@ -218,6 +234,7 @@ impl Chrome {
             header: parse_links(p.header_links.as_deref()),
             footer: parse_links(p.footer_links.as_deref()),
             hide_powered: p.hide_powered,
+            subscriptions: p.subscriptions,
             utc: p.timezone == "utc",
         }
     }
@@ -886,6 +903,7 @@ pub struct Input {
     pub history_days: u16,
     pub timezone: String,
     pub all_apps: bool,
+    pub subscriptions: bool,
     pub app_ids: Vec<u64>,
 }
 
@@ -1017,17 +1035,18 @@ pub async fn save(pool: &MySqlPool, id: Option<u64>, i: &Input) -> ApiResult<u64
             .bind(i.history_days)
             .bind(i.timezone.clone())
             .bind(i.all_apps)
+            .bind(i.subscriptions)
     };
     let result = match id {
         Some(id) => q("UPDATE status_pages SET title = ?, slug = ?, tagline = ?, background = ?, domain = ?, language = ?, accent = ?,
                        header_links = ?, footer_links = ?, hide_powered = ?, show_uptime = ?, show_latency = ?, history_days = ?,
-                       timezone = ?, all_apps = ? WHERE id = ?")
+                       timezone = ?, all_apps = ?, subscriptions = ? WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
             .await
             .map(|_| id),
         None => q("INSERT INTO status_pages (title, slug, tagline, background, domain, language, accent, header_links, footer_links,
-                   hide_powered, show_uptime, show_latency, history_days, timezone, all_apps) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                   hide_powered, show_uptime, show_latency, history_days, timezone, all_apps, subscriptions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .execute(&mut *tx)
             .await
             .map(|r| r.last_insert_id()),
@@ -1132,8 +1151,8 @@ pub async fn import_one(tx: &mut Transaction<'_, MySql>, v: &Value) -> Result<bo
     }
     let id = sqlx::query(
         "INSERT INTO status_pages (slug, title, tagline, background, domain, language, accent, logo, logo_type, header_links, footer_links,
-                                   hide_powered, show_uptime, show_latency, history_days, timezone, all_apps)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   hide_powered, show_uptime, show_latency, history_days, timezone, all_apps, subscriptions)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(s("slug"))
     .bind(s("title"))
@@ -1152,6 +1171,7 @@ pub async fn import_one(tx: &mut Transaction<'_, MySql>, v: &Value) -> Result<bo
     .bind(v.get("history_days").and_then(Value::as_u64).unwrap_or(90))
     .bind(if s("timezone") == "utc" { "utc" } else { "local" })
     .bind(b("all_apps", true))
+    .bind(b("subscriptions", false))
     .execute(&mut **tx)
     .await?
     .last_insert_id();
@@ -1304,6 +1324,7 @@ fn blank() -> Input {
         history_days: 90,
         timezone: "local".into(),
         all_apps: true,
+        subscriptions: false,
         app_ids: Vec::new(),
     }
 }
@@ -1313,6 +1334,7 @@ fn parse_form(body: &Bytes) -> Result<Input, PageError> {
         .map_err(|e| PageError(ApiError::BadRequest(format!("invalid form: {e}"))))?;
     let mut f = blank();
     (f.hide_powered, f.show_uptime, f.show_latency, f.all_apps) = (false, false, false, false);
+    f.subscriptions = false;
     for (k, v) in pairs {
         match k.as_str() {
             "title" => f.title = v,
@@ -1330,6 +1352,7 @@ fn parse_form(body: &Bytes) -> Result<Input, PageError> {
             "history_days" => f.history_days = v.parse().unwrap_or(0),
             "timezone" => f.timezone = v,
             "all_apps" => f.all_apps = true,
+            "subscriptions" => f.subscriptions = true,
             "apps" => f.app_ids.extend(v.parse::<u64>().ok()),
             _ => {}
         }
@@ -1354,6 +1377,7 @@ async fn input_of(pool: &MySqlPool, p: &StatusPage) -> Result<Input, sqlx::Error
         history_days: p.history_days,
         timezone: p.timezone.clone(),
         all_apps: p.all_apps,
+        subscriptions: p.subscriptions,
         app_ids: sqlx::query_scalar("SELECT app_id FROM status_page_apps WHERE page_id = ?")
             .bind(p.id)
             .fetch_all(pool)

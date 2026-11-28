@@ -17,6 +17,10 @@ info:
     - a **session token** (64 hex characters) returned by `POST /api/auth/login`, valid 30 days;
     - a **personal API token** (`nines_` followed by 40 hex characters) created with `POST /api/tokens`.
 
+    Two endpoint families use their own credential instead: `/api/probe/*` takes a probe
+    token (`nprobe_` followed by 48 hex characters, scheme `probeToken`), and `POST /hooks/{token}`
+    is authenticated by the integration token in its path.
+
     API tokens carry a scope: `read` tokens are accepted on `GET`/`HEAD` only (any other
     method returns `403`), `write` tokens on every method. A token always acts with the
     current role of its owner.
@@ -61,7 +65,13 @@ tags:
   - name: Backup
   - name: Settings
   - name: Discovery
-    description: Monitors declared by agents (Docker labels, Kubernetes annotations). Add and update only.
+    description: Monitors declared by agents (Docker labels, Kubernetes annotations, NinesMonitor resources). Add and update only.
+  - name: Subscribers
+    description: Status page subscribers (email, Slack, webhook).
+  - name: Integrations
+    description: Inbound webhooks (Alertmanager, Grafana, generic JSON) that declare and resolve incidents.
+  - name: Probes
+    description: Remote probes that check apps from other locations.
   - name: Public
     description: Unauthenticated endpoints.
 security:
@@ -381,6 +391,38 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Check' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/apps/{id}/check:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Apps]
+      operationId: checkApp
+      summary: Check now
+      description: |
+        Minimum role: editor. Runs the check from the server now, with its retries, and records
+        it like a scheduled check (history, status, uptime, alerting). The next scheduled check
+        is not moved. The response is the result of this run; the recorded check can differ
+        (an unconfirmed failure is stored as `degraded`, several locations are combined by quorum).
+        For a heartbeat whose last push is on time nothing is recorded and the response is
+        `{"status": "up", "error": null, "note": "heartbeat on time: nothing to check"}`.
+      x-min-role: editor
+      responses:
+        '200':
+          description: Result of the run.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/CheckResult'
+                  - type: object
+                    required: [status, note]
+                    properties:
+                      status: { const: up }
+                      error: { type: 'null' }
+                      note: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -1280,6 +1322,240 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  # ---------------------------------------------------------------- Subscribers
+  /api/subscribers:
+    get:
+      tags: [Subscribers]
+      operationId: listSubscribers
+      summary: List status page subscribers
+      description: |
+        Minimum role: admin. Newest first, at most 1000. Destinations are stored encrypted and
+        returned masked (`a••••@example.com`, `hooks.slack.com/…`).
+      x-min-role: admin
+      parameters:
+        - name: page_id
+          in: query
+          description: Only the subscribers of this status page.
+          schema: { type: integer, format: int64, minimum: 0 }
+      responses:
+        '200':
+          description: Subscribers.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Subscriber' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/subscribers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      tags: [Subscribers]
+      operationId: deleteSubscriber
+      summary: Remove a subscriber
+      description: 'Minimum role: admin. Pending messages to this subscriber are dropped.'
+      x-min-role: admin
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- Integrations
+  /api/inbound-hooks:
+    get:
+      tags: [Integrations]
+      operationId: listInboundHooks
+      summary: List integrations
+      description: 'Minimum role: editor. Sorted by name. Each integration comes with its webhook `url`.'
+      x-min-role: editor
+      responses:
+        '200':
+          description: Integrations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/InboundHook' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Integrations]
+      operationId: createInboundHook
+      summary: Create an integration
+      description: |
+        Minimum role: editor. Returns the webhook URL (`<PUBLIC_URL>/hooks/<48 hex>`, a bare path
+        without `PUBLIC_URL`). The URL is the credential of `POST /hooks/{token}`. Unknown app ids
+        are ignored.
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InboundHookInput' }
+            example: { name: Prometheus prod, kind: alertmanager, severity: high, public: false, app_ids: [3] }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, url]
+                properties:
+                  id: { $ref: '#/components/schemas/Id' }
+                  url: { type: string, examples: ['https://status.example.com/hooks/3f9c0d2e7a1b4c5d6e7f8091a2b3c4d5e6f708129a0b1c2d'] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/inbound-hooks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      tags: [Integrations]
+      operationId: deleteInboundHook
+      summary: Delete an integration
+      description: 'Minimum role: editor. Its URL stops working (`404`). Incidents it declared are kept.'
+      x-min-role: editor
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- Probes
+  /api/probes:
+    get:
+      tags: [Probes]
+      operationId: listProbes
+      summary: List probes
+      description: 'Minimum role: admin. Sorted by name.'
+      x-min-role: admin
+      responses:
+        '200':
+          description: Probes.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Probe' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Probes]
+      operationId: createProbe
+      summary: Create a probe
+      description: |
+        Minimum role: admin. Returns the probe token, **shown once** (only its hash is stored).
+        Run the probe with `NINES_URL` and `NINES_PROBE_TOKEN`: `nines-server probe`.
+      x-min-role: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{1,64}$'
+                  description: Stored in lower case. `server` is reserved.
+                  examples: [eu-west]
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, token]
+                properties:
+                  id: { $ref: '#/components/schemas/Id' }
+                  token: { type: string, pattern: '^nprobe_[0-9a-f]{48}$' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /api/probes/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    delete:
+      tags: [Probes]
+      operationId: deleteProbe
+      summary: Delete a probe
+      description: |
+        Minimum role: admin. Removes its results; apps checked only by this probe get
+        `local_check: true` back so they keep being checked.
+      x-min-role: admin
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/probe/jobs:
+    get:
+      tags: [Probes]
+      operationId: probeJobs
+      summary: Due checks of the calling probe
+      description: |
+        Probe token. Returns the checks of the apps assigned to this probe that are due (at most
+        50) and claims them: each is handed out once per interval. Heartbeats and paused apps are
+        never returned. Updates the probe's last-seen time and version (`X-Nines-Version`).
+        Jobs carry the full monitor config, secrets included.
+      security:
+        - probeToken: []
+      x-min-role: probe-token
+      parameters:
+        - name: X-Nines-Version
+          in: header
+          description: Version of the probe, shown in the admin (32 characters max).
+          schema: { type: string }
+      responses:
+        '200':
+          description: Jobs.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ProbeJob' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/probe/results:
+    post:
+      tags: [Probes]
+      operationId: probeResults
+      summary: Report check results
+      description: |
+        Probe token. A JSON array of results (the first 200 are read). Results for apps not
+        assigned to this probe, or with an invalid `status`, are skipped. Each recorded result is
+        combined with the fresh results of the app's other locations (quorum) and written as one
+        check.
+      security:
+        - probeToken: []
+      x-min-role: probe-token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: { $ref: '#/components/schemas/ProbeResult' }
+      responses:
+        '200':
+          description: Results read.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recorded]
+                properties:
+                  recorded: { type: integer, description: Results recorded. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   # ---------------------------------------------------------------- Public
   /api/public/status:
     get:
@@ -1353,6 +1629,171 @@ paths:
       security: []
       x-min-role: public
       responses: *pushresponses
+  /hooks/{token}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        description: Token of the integration (48 hex characters). The URL is the credential.
+        schema: { type: string }
+    post:
+      tags: [Integrations]
+      operationId: receiveInboundHook
+      summary: Receive alerts (integration webhook)
+      description: |
+        Authenticated by the token in the path. Body: the payload of the integration's format,
+        up to 256 KB. Alertmanager and Grafana: `{"alerts": [{"status", "labels", "annotations",
+        "fingerprint"}]}`. Generic: one object or an array of objects with `title`, `status`
+        (`resolved`, `ok`, `up` resolve; anything else fires), `severity`, `message`, `fingerprint`.
+
+        A firing alert without an open incident of this integration and fingerprint declares one
+        (notifies channels, and subscribers when public); repeats are ignored; a resolved alert
+        resolves its incident with the update `Resolved by <name>.`. Severity labels map as
+        critical/crit/emergency/fatal/page/p1 -> critical, high/error/major/p2 -> high,
+        warning/warn/medium/minor/p3 -> medium, info/low/notice/p4/p5 -> low; anything else uses
+        the integration's default severity.
+      security: []
+      x-min-role: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/GroupedAlerts'
+                - $ref: '#/components/schemas/GenericAlert'
+                - type: array
+                  items: { $ref: '#/components/schemas/GenericAlert' }
+            examples:
+              generic:
+                value: { title: Backup failed, severity: warning, message: The nightly backup exited with code 2., fingerprint: backup-nightly }
+              alertmanager:
+                value:
+                  status: firing
+                  alerts:
+                    - status: firing
+                      fingerprint: 6f2b1c0a9e8d7f65
+                      labels: { alertname: HighErrorRate, severity: critical }
+                      annotations: { summary: 5xx above 5%, description: api 5xx rate is 7% }
+      responses:
+        '200':
+          description: Payload processed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundReceipt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { description: Body larger than 256 KB. }
+  /subscribe:
+    get:
+      tags: [Subscribers]
+      operationId: subscribeForm
+      summary: Subscription form (HTML)
+      description: |
+        Public HTML page of the status page chosen by the `Host` header (custom domain), else the
+        default page. `404` when the page does not accept subscriptions.
+      security: []
+      x-min-role: public
+      responses:
+        '200': { description: HTML form., content: { text/html: { schema: { type: string } } } }
+        '404': { description: Subscriptions are off for this page. }
+    post:
+      tags: [Subscribers]
+      operationId: subscribe
+      summary: Subscribe (HTML form post)
+      description: &subscribedesc |
+        Public, `application/x-www-form-urlencoded`; an `Origin` header of another host is refused
+        (`400`). Email: a
+        confirmation link is sent (double opt-in; needs `SMTP_URL` and `SMTP_FROM`). Slack
+        (`https://hooks.slack.com/` only) and webhook (HTTPS, public addresses only): a welcome
+        message is sent and must be accepted. Needs `PUBLIC_URL` or a custom domain on the page.
+        10 submissions per IP per hour. Answers an HTML page; validation errors return `400` with
+        the form.
+      security: []
+      x-min-role: public
+      requestBody: &subscribebody
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [kind, target]
+              properties:
+                kind: { type: string, enum: [email, slack, webhook] }
+                target: { type: string, maxLength: 1024, description: Email address or HTTPS URL. }
+                all_apps: { type: string, description: Present (any value) to follow every service of the page. }
+                apps:
+                  type: array
+                  items: { type: integer, format: int64 }
+                  description: Selected app ids (repeated field), when `all_apps` is absent.
+      responses: &subscriberesponses
+        '200': { description: 'HTML page: check your inbox, or subscribed.', content: { text/html: { schema: { type: string } } } }
+        '400': { description: HTML form with the error, or a cross-origin post. }
+        '404': { description: Subscriptions are off for this page. }
+  /s/{slug}/subscribe:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Subscribers]
+      operationId: subscribeFormSlug
+      summary: Subscription form of a page (HTML)
+      security: []
+      x-min-role: public
+      responses:
+        '200': { description: HTML form., content: { text/html: { schema: { type: string } } } }
+        '404': { description: Unknown page, or subscriptions are off. }
+    post:
+      tags: [Subscribers]
+      operationId: subscribeSlug
+      summary: Subscribe to a page (HTML form post)
+      description: *subscribedesc
+      security: []
+      x-min-role: public
+      requestBody: *subscribebody
+      responses: *subscriberesponses
+  /subscribe/confirm/{id}/{sig}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/Signature'
+    get:
+      tags: [Subscribers]
+      operationId: confirmSubscription
+      summary: Confirm an email subscription (HTML)
+      description: Public. Link of the confirmation email. Idempotent.
+      security: []
+      x-min-role: public
+      responses:
+        '200': { description: Subscription confirmed (HTML)., content: { text/html: { schema: { type: string } } } }
+        '404': { description: Invalid signature or unknown subscriber (HTML). }
+  /unsubscribe/{id}/{sig}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/Signature'
+    get:
+      tags: [Subscribers]
+      operationId: unsubscribePage
+      summary: Unsubscribe confirmation page (HTML)
+      description: Public. Shows a button that posts to the same URL.
+      security: []
+      x-min-role: public
+      responses:
+        '200': { description: HTML page., content: { text/html: { schema: { type: string } } } }
+        '404': { description: Invalid signature or unknown subscriber (HTML). }
+    post:
+      tags: [Subscribers]
+      operationId: unsubscribe
+      summary: Unsubscribe (one-click, RFC 8058)
+      description: |
+        Public; the signature is the authorization. Deletes the subscriber. Also the target of
+        `List-Unsubscribe-Post: List-Unsubscribe=One-Click` in subscriber emails.
+      security: []
+      x-min-role: public
+      responses:
+        '200': { description: Unsubscribed (HTML)., content: { text/html: { schema: { type: string } } } }
+        '404': { description: Invalid signature or unknown subscriber (HTML). }
   /health:
     get:
       tags: [Public]
@@ -1421,6 +1862,12 @@ components:
       type: http
       scheme: bearer
       description: The value of the `METRICS_TOKEN` environment variable.
+    probeToken:
+      type: http
+      scheme: bearer
+      description: |
+        Probe token `nprobe_<48 hex>`, shown once by `POST /api/probes` (or Admin › Probes).
+        Accepted only on `/api/probe/*`.
 
   parameters:
     Id:
@@ -1428,6 +1875,12 @@ components:
       in: path
       required: true
       schema: { type: integer, format: int64, minimum: 0 }
+    Signature:
+      name: sig
+      in: path
+      required: true
+      description: HMAC-SHA256 signature of the link (32 hex characters).
+      schema: { type: string, pattern: '^[0-9a-f]{32}$' }
     Limit:
       name: limit
       in: query
@@ -1614,6 +2067,11 @@ components:
               name: { type: string }
               external_id: { type: string }
               last_seen_at: { type: [string, 'null'], format: date-time }
+        ids:
+          type: object
+          description: App id of every monitor synced without error (created, updated or unchanged), by external id.
+          additionalProperties: { type: integer, format: int64 }
+          examples: [{ 'shop/ninesmonitor/shop-api/default': 42 }]
     MonitorConfig:
       type: object
       description: |
@@ -1713,7 +2171,7 @@ components:
     App:
       type: object
       required: [id, name, public, enabled, check_type, url, expected_status, interval_seconds, timeout_seconds,
-                 alert_after, auto_incident, retries, degraded_ms, status, created_at, updated_at, config]
+                 alert_after, auto_incident, retries, degraded_ms, local_check, quorum, status, created_at, updated_at, config]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         group_id: { type: [integer, 'null'], format: int64 }
@@ -1738,6 +2196,12 @@ components:
           enum: ['off', low, medium, high, critical]
         retries: { type: integer, minimum: 0, maximum: 5 }
         degraded_ms: { type: integer, minimum: 0, maximum: 60000, description: 0 = off. }
+        local_check: { type: boolean, description: The server checks the app (one of its locations). }
+        quorum: { type: integer, minimum: 0, maximum: 10, description: 'Locations that must see the app down for it to be down; 0 = majority.' }
+        probe_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          description: Probes that check the app. Only returned by `GET /api/apps/{id}`.
         last_push_at: { $ref: '#/components/schemas/NullableTimestamp' }
         cert_expires_at: { $ref: '#/components/schemas/NullableTimestamp' }
         dns_last: { type: [string, 'null'], description: Last DNS answer, sorted and comma-joined. }
@@ -1771,6 +2235,13 @@ components:
           type: string
           enum: ['off', low, medium, high, critical]
           default: 'off'
+        local_check: { type: boolean, default: true, description: The server checks the app. }
+        probe_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          default: []
+          description: Probes that check the app; unknown ids are ignored. At least one location (server or probe) is required.
+        quorum: { type: integer, minimum: 0, maximum: 10, default: 0, description: 'Locations that must see the app down; 0 = majority, capped to the locations reporting.' }
     AppPatch:
       type: object
       description: Every field optional; same constraints as `AppCreate`.
@@ -1793,6 +2264,12 @@ components:
         auto_incident:
           type: string
           enum: ['off', low, medium, high, critical]
+        local_check: { type: boolean }
+        probe_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          description: Replaces the list of probes. Absent = unchanged.
+        quorum: { type: integer, minimum: 0, maximum: 10 }
     Check:
       type: object
       required: [id, checked_at, status]
@@ -2310,3 +2787,134 @@ components:
               started_at: { $ref: '#/components/schemas/Timestamp' }
               url: { type: string }
         updated_at: { $ref: '#/components/schemas/Timestamp' }
+
+    # ---- Check now / probes
+    CheckResult:
+      type: object
+      required: [status]
+      description: Result of one run of a check (also the shape a probe reports).
+      properties:
+        status: { type: string, enum: [up, degraded, down] }
+        http_status: { type: [integer, 'null'] }
+        latency_ms: { type: [integer, 'null'] }
+        metric: { type: [number, 'null'], description: 'Days until certificate expiry (http, tls) or packet loss percent (ping).' }
+        error: { type: [string, 'null'], description: Readable cause, e.g. `Connection refused`. }
+        error_detail: { type: [string, 'null'], description: Full error message. }
+        cert_expires_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        dns_answer: { type: [string, 'null'] }
+    ProbeJob:
+      type: object
+      required: [app_id, check_type, url, config, expected_status, timeout_seconds, retries, degraded_ms]
+      properties:
+        app_id: { $ref: '#/components/schemas/Id' }
+        check_type: { $ref: '#/components/schemas/CheckType' }
+        url: { type: string }
+        config:
+          allOf: [{ $ref: '#/components/schemas/MonitorConfig' }]
+          description: Decrypted config, secrets in clear.
+        expected_status: { type: integer }
+        timeout_seconds: { type: integer }
+        retries: { type: integer }
+        degraded_ms: { type: integer }
+        dns_last: { type: [string, 'null'] }
+    ProbeResult:
+      allOf:
+        - $ref: '#/components/schemas/CheckResult'
+        - type: object
+          required: [app_id]
+          properties:
+            app_id: { $ref: '#/components/schemas/Id' }
+    Probe:
+      type: object
+      required: [id, name, created_at, apps, online]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        version: { type: [string, 'null'], description: Version reported by the probe. }
+        last_seen_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        apps: { type: integer, description: Apps assigned to the probe. }
+        online: { type: boolean, description: Seen in the last 60 seconds. }
+
+    # ---- Subscribers
+    Subscriber:
+      type: object
+      required: [id, page_id, kind, target, all_apps, created_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        page_id: { $ref: '#/components/schemas/Id' }
+        kind: { type: string, enum: [email, slack, webhook] }
+        target: { type: string, description: 'Masked destination: `a••••@example.com`, `hooks.slack.com/…`.' }
+        all_apps: { type: boolean, description: Follows every service of the page; false = a selection. }
+        confirmed_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+
+    # ---- Integrations
+    InboundHookKind:
+      type: string
+      enum: [alertmanager, grafana, generic]
+    InboundHook:
+      type: object
+      required: [id, name, kind, severity, public, received, created_at, url]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        kind: { $ref: '#/components/schemas/InboundHookKind' }
+        severity: { $ref: '#/components/schemas/Severity' }
+        public: { type: boolean }
+        received: { type: integer, description: Requests received. }
+        last_received_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        url: { type: string, description: Webhook URL; contains the token. }
+    InboundHookInput:
+      type: object
+      required: [name, kind]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128, description: Unique. }
+        kind: { $ref: '#/components/schemas/InboundHookKind' }
+        severity:
+          allOf: [{ $ref: '#/components/schemas/Severity' }]
+          default: medium
+          description: Used when the alert has no recognised severity label.
+        public: { type: boolean, default: false, description: Incidents are public (status pages, subscribers). }
+        app_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          default: []
+          description: Apps attached to every incident of this integration.
+    GroupedAlerts:
+      type: object
+      description: Alertmanager and Grafana webhook payload (only the fields nines reads).
+      required: [alerts]
+      properties:
+        alerts:
+          type: array
+          items:
+            type: object
+            properties:
+              status: { type: string, description: '`resolved` resolves; anything else fires.' }
+              fingerprint: { type: string, description: Defaults to the sorted labels. }
+              labels:
+                type: object
+                additionalProperties: { type: string }
+                description: '`alertname` (title) and `severity` are read.'
+              annotations:
+                type: object
+                additionalProperties: { type: string }
+                description: '`summary` (title) and `description` (message) are read.'
+    GenericAlert:
+      type: object
+      properties:
+        title: { type: string, default: Alert }
+        status: { type: string, description: '`resolved`, `ok` or `up` resolve; anything else (or absent) fires.' }
+        severity: { type: string }
+        message: { type: string }
+        fingerprint: { type: string, description: Defaults to the title. }
+    InboundReceipt:
+      type: object
+      required: [alerts, declared, resolved, ignored]
+      properties:
+        alerts: { type: integer, description: Alerts in the payload. }
+        declared: { type: integer, description: Incidents declared. }
+        resolved: { type: integer, description: Incidents resolved. }
+        ignored: { type: integer, description: Repeats of open alerts, and resolutions without an open incident. }

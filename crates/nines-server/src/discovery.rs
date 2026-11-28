@@ -169,12 +169,23 @@ pub async fn api_sync(_: Editor, pool: Data<MySqlPool>, body: web::Json<SyncBody
     }
     let declared: Vec<String> = b.monitors.iter().map(|m| m.external_id.clone()).collect();
     let (mut created, mut updated, mut unchanged, mut errors) = (vec![], vec![], vec![], vec![]);
+    // external_id -> id de l'app, pour que l'agent puisse l'écrire dans le statut de la ressource.
+    let mut ids = serde_json::Map::new();
     for d in b.monitors {
         let ext = d.external_id.clone();
         match sync_one(&pool, &b.source, d).await {
-            Ok(Change::Created(id)) => created.push(json!({ "id": id, "external_id": ext })),
-            Ok(Change::Updated(id)) => updated.push(json!({ "id": id, "external_id": ext })),
-            Ok(Change::Unchanged(id)) => unchanged.push(id),
+            Ok(Change::Created(id)) => {
+                ids.insert(ext.clone(), json!(id));
+                created.push(json!({ "id": id, "external_id": ext }));
+            }
+            Ok(Change::Updated(id)) => {
+                ids.insert(ext.clone(), json!(id));
+                updated.push(json!({ "id": id, "external_id": ext }));
+            }
+            Ok(Change::Unchanged(id)) => {
+                ids.insert(ext.clone(), json!(id));
+                unchanged.push(id);
+            }
             Err(ApiError::BadRequest(m) | ApiError::Conflict(m)) => errors.push(json!({ "external_id": ext, "error": m })),
             Err(e) => return Err(e),
         }
@@ -197,6 +208,7 @@ pub async fn api_sync(_: Editor, pool: Data<MySqlPool>, body: web::Json<SyncBody
         "unchanged": unchanged.len(),
         "errors": errors,
         "missing": missing,
+        "ids": ids,
     })))
 }
 

@@ -9,6 +9,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 
 static CIPHER: OnceLock<Aes256Gcm> = OnceLock::new();
+static SIGN_KEY: OnceLock<[u8; 32]> = OnceLock::new();
 
 /// À appeler au démarrage : refuse de démarrer sans clé solide.
 pub fn init() -> Result<(), String> {
@@ -19,6 +20,8 @@ pub fn init() -> Result<(), String> {
     }
     let digest = Sha256::digest(key.as_bytes());
     let _ = CIPHER.set(Aes256Gcm::new_from_slice(&digest).expect("32-byte key"));
+    // Clé de signature distincte de la clé de chiffrement.
+    let _ = SIGN_KEY.set(Sha256::digest(format!("nines-sign:{key}").as_bytes()).into());
     Ok(())
 }
 
@@ -74,4 +77,18 @@ mod tests {
             "tampered ciphertext must be rejected"
         );
     }
+}
+
+/// Signature HMAC-SHA256 tronquée (128 bits, hex) : liens de confirmation et de désinscription.
+pub fn sign(data: &str) -> String {
+    use hmac::{Hmac, KeyInit as _, Mac};
+    let mut mac = Hmac::<Sha256>::new_from_slice(SIGN_KEY.get().expect("crypto::init not called")).expect("hmac key");
+    mac.update(data.as_bytes());
+    mac.finalize().into_bytes()[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Comparaison en temps constant d'une signature reçue.
+pub fn verify(data: &str, sig: &str) -> bool {
+    let expected = sign(data);
+    expected.len() == sig.len() && expected.bytes().zip(sig.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }

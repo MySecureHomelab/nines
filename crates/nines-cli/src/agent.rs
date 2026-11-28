@@ -138,7 +138,8 @@ pub struct Run {
 }
 
 /// `collect` renvoie les monitors vus et les erreurs de lecture (ressource, message).
-pub fn sync_loop(api: &Client, run: &Run, collect: &dyn Fn() -> R<(Vec<Value>, Vec<String>)>) -> R<()> {
+/// `after` reçoit la réponse de synchro (l'opérateur Kubernetes y lit les ids pour les statuts).
+pub fn sync_loop(api: &Client, run: &Run, collect: &dyn Fn() -> R<(Vec<Value>, Vec<String>)>, after: &dyn Fn(&Value)) -> R<()> {
     loop {
         match collect() {
             Err(e) => eprintln!("[{}] discovery failed: {e}", run.source),
@@ -151,7 +152,10 @@ pub fn sync_loop(api: &Client, run: &Run, collect: &dyn Fn() -> R<(Vec<Value>, V
                 let monitors: Vec<Value> = monitors.into_iter().filter(|m| seen.insert(m["external_id"].to_string())).collect();
                 match api.call(Method::POST, "sync", Some(json!({ "source": run.source, "monitors": monitors }))) {
                     Err(e) => eprintln!("[{}] sync failed: {e}", run.source),
-                    Ok(r) => report(&run.source, monitors.len(), &r),
+                    Ok(r) => {
+                        report(&run.source, monitors.len(), &r);
+                        after(&r);
+                    }
                 }
             }
         }
@@ -273,6 +277,18 @@ pub struct Kube {
     base: String,
     token: Option<String>,
     namespace: Option<String>,
+    /// NinesMonitor vus au dernier passage, pour écrire leur statut après la synchro.
+    crs: std::cell::RefCell<Vec<Cr>>,
+}
+
+/// Une ressource NinesMonitor : où écrire le statut, et ce qu'elle a donné.
+struct Cr {
+    namespace: String,
+    name: String,
+    generation: i64,
+    status: Value,
+    external_id: String,
+    error: Option<String>,
 }
 
 const SA: &str = "/var/run/secrets/kubernetes.io/serviceaccount";
@@ -283,7 +299,7 @@ impl Kube {
         let builder = reqwest::blocking::Client::builder().timeout(Duration::from_secs(30));
         if let Some(base) = api_server {
             let http = builder.build().map_err(|e| e.to_string())?;
-            return Ok(Self { http, base: base.trim_end_matches('/').to_owned(), token, namespace });
+            return Ok(Self { http, base: base.trim_end_matches('/').to_owned(), token, namespace, crs: Default::default() });
         }
         let (Ok(host), Ok(port)) = (env::var("KUBERNETES_SERVICE_HOST"), env::var("KUBERNETES_SERVICE_PORT")) else {
             return Err("not running in a cluster: pass --api-server (for example http://127.0.0.1:8001 with `kubectl proxy`)".into());
@@ -293,7 +309,7 @@ impl Kube {
         let token = fs::read_to_string(format!("{SA}/token")).map_err(|e| format!("{SA}/token: {e}"))?;
         let host = if host.contains(':') { format!("[{host}]") } else { host };
         let http = builder.add_root_certificate(ca).build().map_err(|e| e.to_string())?;
-        Ok(Self { http, base: format!("https://{host}:{port}"), token: Some(token.trim().to_owned()), namespace })
+        Ok(Self { http, base: format!("https://{host}:{port}"), token: Some(token.trim().to_owned()), namespace, crs: Default::default() })
     }
 
     fn get(&self, path: &str) -> R<Option<Value>> {
@@ -324,6 +340,67 @@ impl Kube {
         String::from_utf8(raw).map(|v| v.trim_end().to_owned()).map_err(|_| "secret is not UTF-8".into())
     }
 
+    /// Statut des NinesMonitor : id de l'app, synced ou error, avec le message. Écrit seulement s'il change.
+    pub fn write_status(&self, response: &Value) {
+        for cr in self.crs.borrow().iter() {
+            let api_error = response["errors"].as_array().into_iter().flatten().find(|e| e["external_id"] == cr.external_id.as_str()).and_then(|e| e["error"].as_str());
+            let error = cr.error.as_deref().or(api_error);
+            let app_id = response["ids"][&cr.external_id].as_u64();
+            let (state, message) = match (error, app_id) {
+                (Some(e), _) => ("error", e.to_owned()),
+                (None, Some(_)) => ("synced", String::new()),
+                (None, None) => continue,
+            };
+            let same = cr.status["state"] == state && cr.status["message"].as_str().unwrap_or("") == message && cr.status["appId"].as_u64() == app_id && cr.status["observedGeneration"].as_i64() == Some(cr.generation);
+            if same {
+                continue;
+            }
+            let mut status = json!({ "state": state, "message": message, "observedGeneration": cr.generation, "lastSyncedAt": chrono_now() });
+            if let Some(id) = app_id {
+                status["appId"] = json!(id);
+            }
+            let url = format!("{}/apis/nines.io/v1alpha1/namespaces/{}/ninesmonitors/{}/status", self.base, cr.namespace, cr.name);
+            let mut req = self.http.patch(url).header("Content-Type", "application/merge-patch+json").body(json!({ "status": status }).to_string());
+            if let Some(t) = &self.token {
+                req = req.bearer_auth(t);
+            }
+            match req.send() {
+                Ok(r) if r.status().is_success() => {}
+                Ok(r) => eprintln!("ninesmonitor {}/{}: status update returned {}", cr.namespace, cr.name, r.status()),
+                Err(e) => eprintln!("ninesmonitor {}/{}: status update failed: {e}", cr.namespace, cr.name),
+            }
+        }
+    }
+
+    /// NinesMonitor -> monitor de synchro. Les champs suivent l'API (camelCase côté Kubernetes).
+    fn cr_monitor(&self, cr: &Value, ns: &str, name: &str) -> R<Value> {
+        let spec = &cr["spec"];
+        let mut m = json!({
+            "external_id": format!("{ns}/ninesmonitor/{name}/default"),
+            "name": spec["name"].as_str().unwrap_or(name),
+            "check_type": spec["type"].as_str().unwrap_or("http"),
+            "target": spec["target"].as_str().unwrap_or(""),
+            "config": spec.get("config").cloned().unwrap_or(json!({})),
+        });
+        for (k, f) in [("group", "group"), ("publicName", "public_name"), ("description", "description"), ("autoIncident", "auto_incident")] {
+            if let Some(v) = spec[k].as_str() {
+                m[f] = json!(v);
+            }
+        }
+        for (k, f) in [("interval", "interval_seconds"), ("timeout", "timeout_seconds"), ("retries", "retries"), ("degradedMs", "degraded_ms"), ("alertAfter", "alert_after"), ("expectedStatus", "expected_status")] {
+            if let Some(v) = spec[k].as_u64() {
+                m[f] = json!(v);
+            }
+        }
+        if let Some(v) = spec["public"].as_bool() {
+            m["public"] = json!(v);
+        }
+        if let (Some(sn), Some(key)) = (spec["authSecretRef"]["name"].as_str(), spec["authSecretRef"]["key"].as_str()) {
+            m["config"]["auth_secret"] = json!(self.secret(ns, &format!("{sn}/{key}"))?);
+        }
+        Ok(m)
+    }
+
     pub fn collect(&self) -> R<(Vec<Value>, Vec<String>)> {
         let mut found: Vec<(&str, Value, Option<String>, Option<String>)> = Vec::new();
         for ing in self.list("/apis/networking.k8s.io/v1", "ingresses")? {
@@ -339,6 +416,29 @@ impl Kube {
             found.push(("service", svc, Some("tcp".into()), target));
         }
         let (mut out, mut problems) = (Vec::new(), Vec::new());
+        // Ressources NinesMonitor (CRD installé) : une ressource = un monitor, statut écrit en retour.
+        let mut crs = Vec::new();
+        for cr in self.list("/apis/nines.io/v1alpha1", "ninesmonitors")? {
+            let ns = cr["metadata"]["namespace"].as_str().unwrap_or("default").to_owned();
+            let name = cr["metadata"]["name"].as_str().unwrap_or("?").to_owned();
+            let mut entry = Cr {
+                external_id: format!("{ns}/ninesmonitor/{name}/default"),
+                generation: cr["metadata"]["generation"].as_i64().unwrap_or(0),
+                status: cr.get("status").cloned().unwrap_or(json!({})),
+                namespace: ns.clone(),
+                name: name.clone(),
+                error: None,
+            };
+            match self.cr_monitor(&cr, &ns, &name) {
+                Ok(m) => out.push(m),
+                Err(e) => {
+                    problems.push(format!("ninesmonitor {ns}/{name}: {e}"));
+                    entry.error = Some(e);
+                }
+            }
+            crs.push(entry);
+        }
+        *self.crs.borrow_mut() = crs;
         for (kind, obj, check_type, target) in found {
             let annotations: BTreeMap<String, String> = obj["metadata"]["annotations"]
                 .as_object()
@@ -462,5 +562,32 @@ mod tests {
         let m = monitors(&a, "nines.io/", &defaults(Some("https://shop.example.com/health")));
         assert_eq!(m[0].as_ref().unwrap()["config"]["keyword"], "ok");
         assert_eq!(m[0].as_ref().unwrap()["target"], "https://shop.example.com/health");
+    }
+}
+
+/// Date RFC 3339 en UTC, sans dépendance de date.
+fn chrono_now() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
+    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    // Algorithme civil de Howard Hinnant (jours depuis 1970 -> date grégorienne).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+#[cfg(test)]
+mod date_tests {
+    #[test]
+    fn rfc3339() {
+        let d = super::chrono_now();
+        assert_eq!(d.len(), 20);
+        assert!(d.starts_with("20") && d.ends_with('Z') && &d[10..11] == "T");
     }
 }

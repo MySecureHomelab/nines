@@ -35,6 +35,9 @@ claimed by an instance without access reports `down`.
 
 - The sign-in rate limiter is kept in memory per process: with N instances
   behind a load balancer, a client can make up to 10 failed attempts per
-  instance per 15 minutes.
+  instance per 15 minutes. The same holds for the subscription form (10 per IP
+  per hour, per instance).
+- Subscriber messages and [probe](Probes) jobs are claimed with conditional
+  updates, like checks: each is sent or handed out once.
 - Each instance keeps its own HTTP clients and scheduler; there is no leader
   election and no cross-instance view in the admin.

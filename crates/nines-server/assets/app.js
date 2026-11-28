@@ -348,6 +348,52 @@
     setTimeout(tick, every);
   }
 
+  // Formulaire d'app : « Test » exécute le check avec les valeurs saisies, sans enregistrer.
+  document.querySelectorAll("[data-test]").forEach((btn) => {
+    const form = btn.closest("form");
+    const out = form.querySelector("[data-test-result]");
+    const label = { up: "Operational", degraded: "Degraded", down: "Down", invalid: "Invalid", info: "Heartbeat" };
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      out.hidden = false;
+      out.className = "test-result running";
+      out.textContent = "Running the check…";
+      try {
+        const res = await fetch(btn.dataset.test, { method: "POST", body: new URLSearchParams(new FormData(form)) });
+        const r = await res.json();
+        out.replaceChildren();
+        out.className = `test-result test-${r.status}`;
+        const pill = document.createElement("span");
+        pill.className = `pill pill-${r.status === "invalid" ? "down" : r.status === "info" ? "pending" : r.status}`;
+        pill.append(document.createElement("i"), label[r.status] || r.status);
+        out.append(pill);
+        const facts = [];
+        if (r.http_status) facts.push(`HTTP ${r.http_status}`);
+        if (r.latency_ms != null) facts.push(`${r.latency_ms} ms`);
+        if (r.cert_expires_at) facts.push(`certificate until ${r.cert_expires_at.slice(0, 10)}`);
+        if (r.dns_answer) facts.push(r.dns_answer);
+        if (facts.length) {
+          const f = document.createElement("span");
+          f.className = "mono small";
+          f.textContent = facts.join(" · ");
+          out.append(f);
+        }
+        if (r.error) {
+          const e = document.createElement("span");
+          e.className = "mono small muted";
+          e.textContent = r.error;
+          if (r.error_detail && r.error_detail !== r.error) e.title = r.error_detail;
+          out.append(e);
+        }
+      } catch {
+        out.className = "test-result test-down";
+        out.textContent = "The test could not run.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
   document.querySelectorAll("[data-print]").forEach((b) => b.addEventListener("click", () => window.print()));
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-confirm-click]");

@@ -27,8 +27,45 @@ struct DueApp {
 
 /// Boucle de planification : toutes les 2s, lance les checks des apps arrivées à échéance.
 // Plusieurs instances possibles : chaque check est pris par un UPDATE conditionnel (une seule instance gagne).
+/// Clients HTTP partagés par le planificateur et les checks à la demande.
+fn clients() -> std::sync::Arc<Clients> {
+    static C: std::sync::OnceLock<std::sync::Arc<Clients>> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Arc::new(Clients::new())).clone()
+}
+
+/// « Check now » : exécute et enregistre le check tout de suite (alerting compris).
+/// None pour un heartbeat dans les temps (rien à vérifier côté serveur).
+pub async fn check_now(pool: &MySqlPool, app_id: u64) -> Result<Option<Outcome>, sqlx::Error> {
+    let local: bool = sqlx::query_scalar("SELECT local_check FROM apps WHERE id = ?").bind(app_id).fetch_one(pool).await?;
+    let app: DueApp = sqlx::query_as(
+        "SELECT id, name, CAST(check_type AS CHAR) AS check_type, url, config, expected_status,
+                interval_seconds, timeout_seconds, retries, degraded_ms, last_push_at, dns_last, created_at
+         FROM apps WHERE id = ?",
+    ).bind(app_id).fetch_one(pool).await?;
+    let Some(out) = run(&app, &clients()).await else { return Ok(None) };
+    // Vérifiée seulement par des sondes : le serveur ne vote pas, le résultat est indicatif.
+    if local || app.check_type == "heartbeat" {
+        record(pool, app.id, 0, &out).await?;
+    }
+    Ok(Some(out))
+}
+
+/// « Test » du formulaire : exécute un check avec des réglages pas encore enregistrés.
+pub async fn test(f: &crate::apps::AppFields, dns_last: Option<&str>) -> Outcome {
+    let target = Target {
+        kind: &f.check_type,
+        target: &f.url,
+        config: &f.config,
+        expected_status: f.expected_status,
+        timeout: Duration::from_secs(f.timeout_seconds.into()),
+        degraded_ms: f.degraded_ms,
+        dns_last,
+    };
+    monitors::run(&target, &clients()).await
+}
+
 pub fn spawn(pool: MySqlPool) {
-    let clients = std::sync::Arc::new(Clients::new());
+    let clients = clients();
 
     rt::spawn(async move {
         let mut tick = rt::time::interval(Duration::from_secs(2));
@@ -37,7 +74,7 @@ pub fn spawn(pool: MySqlPool) {
             let due: Vec<DueApp> = match sqlx::query_as(
                 "SELECT id, name, CAST(check_type AS CHAR) AS check_type, url, config, expected_status,
                         interval_seconds, timeout_seconds, retries, degraded_ms, last_push_at, dns_last, created_at
-                 FROM apps WHERE enabled AND next_check_at <= NOW(3)",
+                 FROM apps WHERE enabled AND (local_check OR check_type = 'heartbeat') AND next_check_at <= NOW(3)",
             )
             .fetch_all(&pool)
             .await
@@ -71,7 +108,7 @@ pub fn spawn(pool: MySqlPool) {
                     let Some(out) = run(&app, &clients).await else {
                         return;
                     };
-                    if let Err(e) = record(&pool, app.id, &out).await {
+                    if let Err(e) = record(&pool, app.id, 0, &out).await {
                         error!("record check for app {} failed: {e}", app.id);
                     }
                     info!(
@@ -128,7 +165,76 @@ fn confirm(status: Status, error: Option<&str>, failures_before: u32, alert_afte
     (Status::Degraded, Some(format!("unconfirmed failure {nth}/{alert_after}: {cause}")))
 }
 
-pub async fn record(pool: &MySqlPool, app_id: u64, out: &Outcome) -> Result<(), sqlx::Error> {
+/// Statut agrégé sur plusieurs emplacements : panne si au moins `quorum` emplacements sont en
+/// panne (0 = majorité) ; une panne vue par moins d'emplacements est un dégradé, avec qui la voit.
+pub fn quorum_status(results: &[(String, Status)], quorum: u8) -> (Status, Option<String>) {
+    let total = results.len();
+    if total == 0 {
+        return (Status::Up, None);
+    }
+    let need = if quorum == 0 { total / 2 + 1 } else { usize::from(quorum).min(total) };
+    let down: Vec<&str> = results.iter().filter(|r| r.1 == Status::Down).map(|r| r.0.as_str()).collect();
+    if down.len() >= need {
+        return (Status::Down, Some(format!("down from {} ({}/{total})", down.join(", "), down.len())));
+    }
+    if !down.is_empty() {
+        return (Status::Degraded, Some(format!("down from {} only ({}/{total}, quorum {need})", down.join(", "), down.len())));
+    }
+    let degraded: Vec<&str> = results.iter().filter(|r| r.1 == Status::Degraded).map(|r| r.0.as_str()).collect();
+    if degraded.is_empty() {
+        (Status::Up, None)
+    } else {
+        (Status::Degraded, Some(format!("degraded from {}", degraded.join(", "))))
+    }
+}
+
+/// Agrège le résultat d'un emplacement avec les derniers résultats frais des autres.
+/// `location` : 0 = le serveur, sinon l'id de la sonde. Une app sans sonde garde le résultat tel quel.
+async fn aggregate(tx: &mut sqlx::MySqlConnection, app_id: u64, location: u64, out: &Outcome) -> Result<Option<(Status, Option<String>)>, sqlx::Error> {
+    let (interval, local, quorum, probes): (u32, bool, u8, i64) = sqlx::query_as(
+        "SELECT interval_seconds, local_check, quorum, (SELECT COUNT(*) FROM app_probes WHERE app_id = a.id) FROM apps a WHERE id = ?",
+    )
+    .bind(app_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    // Une seule source de vérité : le serveur seul, ou un heartbeat (poussé, sans emplacement).
+    let heartbeat: bool = sqlx::query_scalar("SELECT check_type = 'heartbeat' FROM apps WHERE id = ?").bind(app_id).fetch_one(&mut *tx).await?;
+    if (probes == 0 && local) || heartbeat {
+        return Ok(None);
+    }
+    sqlx::query(
+        "REPLACE INTO location_results (app_id, probe_id, status, http_status, latency_ms, error, checked_at) VALUES (?, ?, ?, ?, ?, ?, NOW(3))",
+    )
+    .bind(app_id)
+    .bind(location)
+    .bind(out.status.as_str())
+    .bind(out.http_status)
+    .bind(out.latency_ms)
+    .bind(out.error.as_deref().map(|e| e.chars().take(512).collect::<String>()))
+    .execute(&mut *tx)
+    .await?;
+    // Emplacements actifs, résultats récents seulement : une sonde muette ne fait pas de vote.
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT COALESCE(p.name, 'server'), CAST(lr.status AS CHAR) FROM location_results lr
+         LEFT JOIN probes p ON p.id = lr.probe_id
+         WHERE lr.app_id = ? AND lr.checked_at >= NOW(3) - INTERVAL ? SECOND
+           AND ((lr.probe_id = 0 AND ?) OR lr.probe_id IN (SELECT probe_id FROM app_probes WHERE app_id = ?))
+         ORDER BY lr.probe_id",
+    )
+    .bind(app_id)
+    .bind(interval * 3 + 60)
+    .bind(local)
+    .bind(app_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let results: Vec<(String, Status)> = rows
+        .into_iter()
+        .map(|(n, s)| (n, match s.as_str() { "down" => Status::Down, "degraded" => Status::Degraded, _ => Status::Up }))
+        .collect();
+    Ok(Some(quorum_status(&results, quorum)))
+}
+
+pub async fn record(pool: &MySqlPool, app_id: u64, location: u64, out: &Outcome) -> Result<(), sqlx::Error> {
     let instance = &settings::load(pool).await?.instance_name;
     let mut tx = pool.begin().await?;
     let (failures, alert_after): (u32, u8) =
@@ -136,6 +242,28 @@ pub async fn record(pool: &MySqlPool, app_id: u64, out: &Outcome) -> Result<(), 
             .bind(app_id)
             .fetch_one(&mut *tx)
             .await?;
+    // Plusieurs emplacements : le quorum décide du statut, la cause dit qui voit quoi.
+    let agg = aggregate(&mut tx, app_id, location, out).await?;
+    // Un résultat par emplacement arrive à chaque intervalle : on n'enregistre (et n'alerte) qu'une
+    // évaluation par intervalle, sauf changement de statut, pour que alert_after compte des intervalles.
+    if let Some((status, _)) = &agg {
+        let last: Option<(String, bool)> = sqlx::query_as(
+            "SELECT CAST(c.status AS CHAR), c.checked_at > NOW(3) - INTERVAL (a.interval_seconds - 1) SECOND
+             FROM checks c JOIN apps a ON a.id = c.app_id WHERE c.app_id = ? ORDER BY c.id DESC LIMIT 1",
+        )
+        .bind(app_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let recent_same = last.is_some_and(|(s, recent)| recent && (s == status.as_str() || (s == "degraded" && *status == Status::Down && failures + 1 < u32::from(alert_after))));
+        if recent_same {
+            return tx.commit().await;
+        }
+    }
+    let (raw_status, raw_error) = match &agg {
+        Some((s, e)) => (*s, e.clone().or_else(|| out.error.clone())),
+        None => (out.status, out.error.clone()),
+    };
+    let out = &Outcome { status: raw_status, error: raw_error, ..out.clone() };
     let (shown, error) = confirm(out.status, out.error.as_deref(), failures, alert_after);
     let status = shown.as_str();
     sqlx::query(
@@ -187,5 +315,20 @@ mod tests {
         let (s, e) = confirm(Status::Degraded, Some("slow"), 0, 3);
         assert_eq!((s, e.as_deref()), (Status::Degraded, Some("slow")), "real degraded is untouched");
         assert_eq!(confirm(Status::Up, None, 2, 3).0, Status::Up);
+    }
+
+    #[test]
+    fn quorum_decides_down() {
+        let r = |v: &[(&str, Status)]| v.iter().map(|(n, s)| (n.to_string(), *s)).collect::<Vec<_>>();
+        let three = r(&[("server", Status::Up), ("eu", Status::Down), ("us", Status::Up)]);
+        assert_eq!(quorum_status(&three, 0).0, Status::Degraded, "1/3 is not a majority");
+        assert!(quorum_status(&three, 0).1.unwrap().contains("eu only"));
+        assert_eq!(quorum_status(&three, 1).0, Status::Down, "quorum 1: any location");
+        let two_down = r(&[("server", Status::Down), ("eu", Status::Down), ("us", Status::Up)]);
+        assert_eq!(quorum_status(&two_down, 0).0, Status::Down);
+        assert_eq!(quorum_status(&two_down, 3).0, Status::Degraded, "quorum 3 needs all three");
+        assert_eq!(quorum_status(&r(&[("eu", Status::Down)]), 5).0, Status::Down, "quorum capped to the locations");
+        assert_eq!(quorum_status(&r(&[("a", Status::Up), ("b", Status::Degraded)]), 0).0, Status::Degraded);
+        assert_eq!(quorum_status(&[], 0).0, Status::Up);
     }
 }

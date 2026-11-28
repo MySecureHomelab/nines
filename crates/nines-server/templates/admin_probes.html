@@ -1,0 +1,46 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Probes · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><span class="label">Instance</span><h1>Probes</h1><p class="muted small">Probes run checks from other regions or networks. An app checked from several locations is down only when a quorum of them agrees.</p></div>
+</header>
+{% if let Some((name, token)) = created %}
+<section class="panel push-panel">
+  <header class="panel-head"><h2>Probe {{ name }} created</h2><span class="label">The token is shown once</span></header>
+  <code class="mono push-url">{{ token }}</code>
+  <p class="muted small">Run it where the checks should come from:</p>
+  <code class="mono push-url">docker run -d --name nines-probe-{{ name }} --restart unless-stopped -e NINES_URL={{ server_url }} -e NINES_PROBE_TOKEN={{ token }} ghcr.io/mysecurehomelab/nines nines-server probe</code>
+  <p class="muted small">Then pick it in the Locations of each app.</p>
+</section>
+{% endif %}
+<section class="panel">
+  <header class="panel-head"><h2>{{ probes.len() }} {% if probes.len() == 1 %}probe{% else %}probes{% endif %}</h2><span class="label">The server itself is always available as a location</span></header>
+  {% if probes.is_empty() %}
+  {% call ui::empty("globe", "No probe yet", "Create one below, run it in another region, then add it to your apps.", "") %}{% endcall %}
+  {% else %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Probe</th><th>State</th><th class="num">Apps</th><th>Version</th><th>Last seen</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        {% for p in probes %}
+        <tr>
+          <td><strong class="mono">{{ p.name }}</strong></td>
+          <td>{% if p.online %}<span class="pill pill-up"><i></i>Online</span>{% else if p.last_seen_at.is_some() %}<span class="pill pill-down"><i></i>Offline</span>{% else %}<span class="pill pill-pending"><i></i>Never connected</span>{% endif %}</td>
+          <td class="mono num">{{ p.apps }}</td>
+          <td class="mono faint small">{% if let Some(v) = p.version %}{{ v }}{% else %}—{% endif %}</td>
+          <td class="mono faint small">{% if let Some(t) = p.last_seen_at %}<time datetime="{{ t.to_rfc3339() }}" data-rel>{{ t.format("%Y-%m-%d") }}</time>{% else %}never{% endif %}</td>
+          <td class="right"><form method="post" action="/admin/probes/{{ p.id }}/delete" data-confirm="Delete probe {{ p.name }}? Apps checked only by it go back to the server."><button class="btn-icon danger" type="submit" title="Delete" aria-label="Delete {{ p.name }}">{% call ui::icon("trash") %}{% endcall %}</button></form></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+<form class="panel form inline-form" method="post" action="/admin/probes">
+  {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  <label class="field grow"><span>New probe</span><span class="input"><input name="name" maxlength="64" placeholder="eu-west" pattern="[A-Za-z0-9_-]+" required></span></label>
+  <button class="btn btn-primary" type="submit">{% call ui::icon("plus") %}{% endcall %}Create probe</button>
+</form>
+{% endblock %}

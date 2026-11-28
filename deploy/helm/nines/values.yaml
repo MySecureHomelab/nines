@@ -1,0 +1,330 @@
+# Default values for the nines chart.
+# Documentation: https://github.com/MySecureHomelab/nines/wiki/Helm-Chart
+
+# -- Override the chart name used in resource names.
+nameOverride: ""
+# -- Override the full resource name prefix (default: <release>-nines, or <release> when it already contains "nines").
+fullnameOverride: ""
+
+# Image shared by the server, the agent and the probes. It contains `nines-server`
+# (default command) and the `nines` CLI.
+image:
+  repository: ghcr.io/mysecurehomelab/nines
+  # -- Image tag. Defaults to the chart appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# -- Secrets for pulling the image from a private registry, e.g. [{name: regcred}].
+imagePullSecrets: []
+
+# -- Labels added to every resource.
+commonLabels: {}
+
+# -----------------------------------------------------------------------------
+# Server: web UI, API, status pages, check scheduler and notification worker.
+# -----------------------------------------------------------------------------
+server:
+  # -- Deploy the server. Set to false for a probe-only (or agent-only) release.
+  enabled: true
+
+  # -- Number of instances. Several replicas share one database (see the
+  # Multi-instance wiki page). A PodDisruptionBudget is created when > 1.
+  replicaCount: 1
+
+  # -- SECRET_KEY, at least 32 characters. Leave empty to generate a random
+  # 64-character key on first install; it is then kept across upgrades (read back
+  # from the existing Secret). NEVER change it afterwards: values encrypted with
+  # the old key can no longer be read.
+  secretKey: ""
+  # -- Use an existing Secret for SECRET_KEY instead (recommended with GitOps tools
+  # that run `helm template`, where the generated key cannot be read back).
+  existingSecret: ""
+  # -- Key of SECRET_KEY in server.existingSecret.
+  existingSecretKey: SECRET_KEY
+
+  # -- Public base URL (PUBLIC_URL), e.g. https://status.example.com. When empty
+  # and the Ingress is enabled, it is derived from the first Ingress host.
+  publicUrl: ""
+  # -- Email of the admin created on first start (ADMIN_EMAIL). Its random
+  # password is printed once in the server log.
+  adminEmail: admin@localhost
+  # -- Open self-registration of `member` accounts (ALLOW_REGISTER).
+  allowRegister: false
+  # -- Read the client IP from X-Forwarded-For (TRUST_PROXY). True by default
+  # since the server sits behind an Ingress controller.
+  trustProxy: true
+  # -- Secure flag on the session cookie (COOKIE_SECURE). Only set false for
+  # plain HTTP on a host other than localhost.
+  cookieSecure: true
+  # -- Log filter (RUST_LOG), e.g. "info,sqlx=warn".
+  logLevel: info
+  # -- Enables GET /metrics with this bearer token (METRICS_TOKEN, >= 16 chars).
+  # Empty disables the endpoint.
+  metricsToken: ""
+
+  # Single sign-on (OpenID Connect). Enabled when issuer, clientId, clientSecret
+  # and a redirect URI (explicit or from publicUrl) are all set.
+  oidc:
+    issuer: ""
+    clientId: ""
+    # -- Stored in the server Secret. Or provide OIDC_CLIENT_SECRET through server.envFrom.
+    clientSecret: ""
+    # -- Default: <publicUrl>/auth/oidc/callback.
+    redirectUrl: ""
+    # -- Role of accounts created at their first SSO sign-in: admin, editor, viewer or member.
+    defaultRole: viewer
+    # -- false refuses SSO sign-ins for emails that have no account yet.
+    autoCreate: true
+    # -- Text of the "Sign in with ..." button.
+    label: SSO
+
+  # Outgoing email for status page subscribers.
+  smtp:
+    # -- SMTP_URL, e.g. smtps://user:pass@smtp.example.com:465. Stored in the server Secret.
+    url: ""
+    # -- SMTP_FROM, e.g. "Status <status@example.com>".
+    from: ""
+
+  # -- Extra environment variables, e.g. [{name: FOO, value: bar}]. Do not repeat
+  # a variable the chart already sets: use the matching value instead.
+  extraEnv: []
+  # -- Extra sources of environment variables, e.g. [{secretRef: {name: nines-extra}}].
+  # Variables set by the chart (and extraEnv) take precedence over envFrom.
+  envFrom: []
+
+  service:
+    type: ClusterIP
+    port: 8080
+    annotations: {}
+
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+      # cert-manager.io/cluster-issuer: letsencrypt
+    hosts:
+      - host: status.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    # -- e.g. [{secretName: nines-tls, hosts: [status.example.com]}]
+    tls: []
+
+  metrics:
+    # -- Add prometheus.io/scrape, port and path annotations to the server pods.
+    # The endpoint needs `Authorization: Bearer <metricsToken>`: your Prometheus
+    # pod scrape job must send it. Requires server.metricsToken (or METRICS_TOKEN via envFrom).
+    scrapeAnnotations: false
+
+  # -- Probes on GET /health (200 when the database is reachable).
+  startupProbe:
+    httpGet: { path: /health, port: http }
+    periodSeconds: 5
+    failureThreshold: 60
+  livenessProbe:
+    httpGet: { path: /health, port: http }
+    periodSeconds: 20
+    timeoutSeconds: 3
+    failureThreshold: 3
+  readinessProbe:
+    httpGet: { path: /health, port: http }
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+  # -- Pod security context. Runs as nobody. The ping_group_range sysctl lets
+  # ping monitors open unprivileged ICMP sockets without CAP_NET_RAW.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+    sysctls:
+      - name: net.ipv4.ping_group_range
+        value: "0 2147483647"
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+
+  pdb:
+    # -- minAvailable of the PodDisruptionBudget created when replicaCount > 1.
+    minAvailable: 1
+
+  podAnnotations: {}
+  podLabels: {}
+  priorityClassName: ""
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  extraVolumes: []
+  extraVolumeMounts: []
+
+# -----------------------------------------------------------------------------
+# Database, option A: bundled MariaDB 11 (single StatefulSet replica).
+# -----------------------------------------------------------------------------
+mariadb:
+  enabled: true
+  image:
+    repository: mariadb
+    tag: "11"
+    pullPolicy: IfNotPresent
+  auth:
+    database: nines
+    username: nines
+    # -- Leave empty to generate a random password on first install; it is kept
+    # across upgrades. Use URL-safe characters only (it goes into DATABASE_URL).
+    password: ""
+    # -- Existing Secret holding the password (key below) instead.
+    existingSecret: ""
+    existingSecretKey: mariadb-password
+  persistence:
+    enabled: true
+    # -- StorageClass of the data volume ("" = cluster default).
+    storageClass: ""
+    accessModes: ["ReadWriteOnce"]
+    size: 8Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  # -- The official image supports running as its mysql user (999).
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -----------------------------------------------------------------------------
+# Database, option B: external MariaDB / MySQL (set mariadb.enabled=false).
+# -----------------------------------------------------------------------------
+externalDatabase:
+  # -- Full DATABASE_URL, e.g. mysql://nines:pass@db.example.com:3306/nines. Stored in the server Secret.
+  url: ""
+  # -- Or an existing Secret holding the URL.
+  existingSecret: ""
+  existingSecretKey: DATABASE_URL
+
+# -----------------------------------------------------------------------------
+# Kubernetes agent: syncs monitors declared in nines.io/* annotations and
+# NinesMonitor resources to the server (POST /api/sync).
+# -----------------------------------------------------------------------------
+agent:
+  enabled: false
+  # -- Source name of this cluster. Default: k8s:<release name>.
+  source: ""
+  # -- Seconds between two syncs.
+  interval: 60
+  # -- Watch only this namespace (--namespace). RBAC is then a Role in that
+  # namespace instead of a ClusterRole. Empty = all namespaces.
+  namespace: ""
+  # -- Server URL (NINES_URL). Default: the in-cluster Service of this release
+  # (http://<fullname>:8080). Required when server.enabled is false.
+  url: ""
+  # -- API token created in nines (Account -> API tokens, scope write, editor role).
+  token: ""
+  # -- Or an existing Secret holding the token.
+  existingSecret: ""
+  existingSecretKey: NINES_TOKEN
+  rbac:
+    # -- Create the ServiceAccount, ClusterRole (or Role) and binding.
+    create: true
+    # -- Allow reading Secrets, needed for nines.io/auth-secret annotations and
+    # NinesMonitor authSecretRef. Grants get on every Secret in scope: prefer
+    # agent.namespace, or your own namespaced Roles with rbac.create=false.
+    readSecrets: false
+  serviceAccount:
+    # -- ServiceAccount name. Default: <fullname>-agent.
+    name: ""
+    annotations: {}
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      memory: 64Mi
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -----------------------------------------------------------------------------
+# Remote probes: run checks for a server from other networks or regions.
+# Usually installed in another cluster with server.enabled=false and
+# mariadb.enabled=false.
+# -----------------------------------------------------------------------------
+# -- One Deployment per entry. Each entry: name (region label, DNS-1123, e.g.
+# eu-west), and token or existingSecret (+ existingSecretKey, default
+# NINES_PROBE_TOKEN). Optional per entry: url, replicaCount, resources,
+# nodeSelector, tolerations, affinity (override the `probe` defaults below).
+probes: []
+#  - name: eu-west
+#    token: ""
+#  - name: us-east
+#    existingSecret: nines-probe-us-east
+
+# Defaults shared by every probe.
+probe:
+  # -- Server URL (NINES_URL). Default: the in-cluster Service of this release
+  # when server.enabled, otherwise required.
+  url: ""
+  replicaCount: 1
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+    sysctls:
+      - name: net.ipv4.ping_group_range
+        value: "0 2147483647"
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}

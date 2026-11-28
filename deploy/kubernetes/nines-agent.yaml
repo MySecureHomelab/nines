@@ -1,5 +1,6 @@
 # nines Kubernetes agent: syncs the monitors declared in the `nines.io/*`
-# annotations of Ingresses, HTTPRoutes and Services. It only creates and updates
+# annotations of Ingresses, HTTPRoutes and Services, and NinesMonitor resources
+# (install deploy/kubernetes/crds/ninesmonitor.yaml first). It only creates and updates
 # monitors, never deletes.
 #
 # 1. Create a token in nines (Account → API tokens, scope write, editor or admin role).
@@ -27,6 +28,13 @@ rules:
   - apiGroups: [""]
     resources: ["services"]
     verbs: ["get", "list"]
+  # NinesMonitor resources (deploy/kubernetes/crds/ninesmonitor.yaml) and their status.
+  - apiGroups: ["nines.io"]
+    resources: ["ninesmonitors"]
+    verbs: ["get", "list"]
+  - apiGroups: ["nines.io"]
+    resources: ["ninesmonitors/status"]
+    verbs: ["get", "patch", "update"]
   # Only needed for `nines.io/auth-secret: <secret>/<key>` annotations. Prefer a
   # namespaced Role on the namespaces that use it over this cluster-wide rule.
   # - apiGroups: [""]

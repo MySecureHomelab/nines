@@ -29,6 +29,17 @@ is no tolerance.
 `retries` is the other, shorter tolerance: it re-runs a failed check within
 the same run (1 second apart) before it counts as a failure at all.
 
+### Several locations
+
+An app checked from the server and [probes](Probes) gets one combined status
+per result: `down` when at least the quorum of locations (`quorum`, `0` for the
+majority) see it down, `degraded` when fewer do
+(`down from eu-west only (1/3, quorum 2)`). Only results from the last
+`3 × interval_seconds + 60` seconds vote. The combined status is the one
+recorded, so uptime, SLA and alerting see a failure only when the quorum
+agrees. Failure tolerance then applies to the combined status. See
+[Probes](Probes#quorum).
+
 ## Uptime
 
 Uptime is the share of checks that were not `down`:

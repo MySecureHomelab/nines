@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block lang %}{{ c.lang }}{% endblock %}
+{% block title %}{{ self.t("subscribe") }} · {{ c.title }}{% endblock %}
+{% block head %}{% include "_public_head.html" %}{% endblock %}
+{% block body_class %}public plain{% endblock %}
+{% block body %}
+{% include "_public_top.html" %}
+<main class="wrap public-page sub-page">
+  {% if state == "form" %}
+  <h1>{{ self.t("subscribe") }}</h1>
+  <p class="muted sub-lead">{{ self.t("lead") }}</p>
+  <form class="panel form sub-form" method="post" action="{{ action }}">
+    {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+    <fieldset class="seg" data-kinds><legend class="sr-only">{{ self.t("subscribe") }}</legend>
+      {% if email %}<label><input type="radio" name="kind" value="email" data-label="{{ self.t("email_label") }}" data-placeholder="you@example.com"{% if kind == "email" %} checked{% endif %}><span>{{ self.t("email") }}</span></label>{% endif %}
+      <label><input type="radio" name="kind" value="slack" data-label="{{ self.t("slack_label") }}" data-placeholder="https://hooks.slack.com/services/…"{% if kind == "slack" %} checked{% endif %}><span>{{ self.t("slack") }}</span></label>
+      <label><input type="radio" name="kind" value="webhook" data-label="{{ self.t("webhook_label") }}" data-placeholder="https://example.com/hooks/status"{% if kind == "webhook" %} checked{% endif %}><span>{{ self.t("webhook") }}</span></label>
+    </fieldset>
+    <label class="field"><span data-target-label>{% if kind == "email" %}{{ self.t("email_label") }}{% else if kind == "slack" %}{{ self.t("slack_label") }}{% else %}{{ self.t("webhook_label") }}{% endif %}</span>
+      <span class="input"><input name="target" value="{{ target }}" maxlength="1024" required autocomplete="email" data-target placeholder="{% if kind == "email" %}you@example.com{% else %}https://…{% endif %}"></span></label>
+    {% if !apps.is_empty() %}
+    <div class="field"><span>{{ self.t("services") }}</span>
+      <label class="check"><input type="checkbox" name="all_apps" data-toggle-routing{% if all_apps %} checked{% endif %}><span>{{ self.t("all_services") }}</span></label>
+      <fieldset class="picks sub-picks" data-routing{% if all_apps %} hidden{% endif %}><legend class="sr-only">{{ self.t("services") }}</legend>
+        {% for a in apps %}<label class="pick"><input type="checkbox" name="apps" value="{{ a.id }}"{% if a.checked %} checked{% endif %}><span>{{ a.name }}</span></label>{% endfor %}
+      </fieldset>
+    </div>
+    {% else %}<input type="hidden" name="all_apps" value="on">{% endif %}
+    <div class="form-foot"><button class="btn btn-primary" type="submit">{{ self.t("button") }}</button></div>
+  </form>
+  <p class="faint small sub-alt">RSS · <a class="link" href="{{ c.base }}/incidents.atom">{{ c.t("subscribe_feed") }}</a></p>
+  {% else if state == "unsubscribe" %}
+  <section class="panel sub-result">
+    <h1>{{ self.t("unsub_title") }}</h1>
+    <p class="muted">{{ self.t("unsub_text") }}</p>
+    <form method="post" action="{{ action }}"><button class="btn btn-danger" type="submit">{{ self.t("unsub_button") }}</button></form>
+  </section>
+  {% else %}
+  <section class="panel sub-result">
+    <span class="empty-icon{% if state == "invalid" %}{% else %} sub-ok{% endif %}">{% if state == "invalid" %}!{% else %}✓{% endif %}</span>
+    {% if state == "sent" %}<h1>{{ self.t("sent_title") }}</h1><p class="muted">{{ self.t("sent_text") }}</p>
+    {% else if state == "done" %}<h1>{{ self.t("done_title") }}</h1><p class="muted">{{ self.t("done_text") }}</p>
+    {% else if state == "confirmed" %}<h1>{{ self.t("confirmed_title") }}</h1><p class="muted">{{ self.t("confirmed_text") }}</p>
+    {% else if state == "unsubscribed" %}<h1>{{ self.t("unsubscribed_title") }}</h1><p class="muted">{{ self.t("unsubscribed_text") }}</p>
+    {% else %}<h1>{{ self.t("invalid_title") }}</h1><p class="muted">{{ self.t("invalid_text") }}</p>{% endif %}
+    <a class="link small" href="{{ c.home() }}">← {{ c.title }}</a>
+  </section>
+  {% endif %}
+</main>
+{% include "_public_foot.html" %}
+{% endblock %}

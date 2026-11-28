@@ -1,0 +1,58 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Integrations · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><span class="label">Alerting</span><h1>Integrations</h1><p class="muted small">Alertmanager, Grafana or any tool that can POST JSON declares incidents in nines, and resolves them when its alert clears.</p></div>
+</header>
+{% if let Some(u) = created %}
+<section class="panel push-panel">
+  <header class="panel-head"><h2>Integration created</h2><span class="label">Use this URL as the webhook</span></header>
+  <code class="mono push-url">{{ u }}</code>
+</section>
+{% endif %}
+<section class="panel">
+  <header class="panel-head"><h2>{{ hooks.len() }} {% if hooks.len() == 1 %}integration{% else %}integrations{% endif %}</h2><span class="label">POST JSON · the URL is the credential</span></header>
+  {% if hooks.is_empty() %}
+  {% call ui::empty("zap", "No integration yet", "Create one below and paste its URL in your alerting tool.", "") %}{% endcall %}
+  {% else %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Integration</th><th>Webhook URL</th><th>Severity</th><th class="num">Received</th><th>Last</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        {% for h in hooks %}
+        <tr>
+          <td><strong>{{ h.name }}</strong><span class="faint small"> · {% for (k, l) in kinds %}{% if h.kind == k.to_string() %}{{ l }}{% endif %}{% endfor %}{% if h.public %} · public{% endif %}</span></td>
+          <td class="cell-wide"><code class="mono small ellipsis secret-inline" title="{{ h.url }}">{{ h.url }}</code></td>
+          <td>{% call ui::sev(h.severity) %}{% endcall %}</td>
+          <td class="mono num">{{ h.received }}</td>
+          <td class="mono faint small">{% if let Some(t) = h.last_received_at %}<time datetime="{{ t.to_rfc3339() }}" data-rel>{{ t.format("%Y-%m-%d") }}</time>{% else %}never{% endif %}</td>
+          <td class="right"><form method="post" action="/admin/integrations/{{ h.id }}/delete" data-confirm="Delete {{ h.name }}? Its URL stops working."><button class="btn-icon danger" type="submit" title="Delete" aria-label="Delete {{ h.name }}">{% call ui::icon("trash") %}{% endcall %}</button></form></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+<form class="panel form" method="post" action="/admin/integrations">
+  <header class="panel-head"><h2>New integration</h2></header>
+  {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  <div class="grid-3">
+    <label class="field"><span>Name</span><span class="input"><input name="name" maxlength="128" placeholder="Prometheus prod" required></span></label>
+    <label class="field"><span>Format</span><span class="input"><select name="kind">{% for (k, l) in kinds %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></span></label>
+    <label class="field"><span>Default severity</span><span class="input"><select name="severity">{% for s in ["low", "medium", "high", "critical"] %}<option value="{{ s }}"{% if *s == "medium" %} selected{% endif %}>{{ s|capitalize }}</option>{% endfor %}</select></span></label>
+  </div>
+  <ul class="hints faint small">
+    <li>The severity label of an alert (critical, error, warning, info) wins over the default.</li>
+    <li>Each alert opens one incident, matched by its fingerprint; repeats are ignored, and its resolution resolves the incident.</li>
+  </ul>
+  {% if !apps.is_empty() %}
+  <fieldset class="picks field"><legend>Affected apps <em class="faint">optional</em></legend>
+    {% for a in apps %}<label class="pick"><input type="checkbox" name="apps" value="{{ a.0 }}"><span>{{ a.1 }}</span></label>{% endfor %}
+  </fieldset>
+  {% endif %}
+  <label class="check"><input type="checkbox" name="public"><span>Show these incidents on status pages (and send them to subscribers)</span></label>
+  <div class="form-foot"><button class="btn btn-primary" type="submit">{% call ui::icon("plus") %}{% endcall %}Create integration</button></div>
+</form>
+{% endblock %}

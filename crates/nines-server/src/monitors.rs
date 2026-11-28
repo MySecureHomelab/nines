@@ -404,7 +404,7 @@ impl Status {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Outcome {
     pub status: Status,
     pub http_status: Option<u16>,
@@ -416,6 +416,40 @@ pub struct Outcome {
 }
 
 impl Outcome {
+    /// Vue JSON (API « check now », test du formulaire).
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "status": self.status.as_str(),
+            "http_status": self.http_status,
+            "latency_ms": self.latency_ms,
+            "metric": self.metric,
+            "error": self.error.as_deref().map(readable_error),
+            "error_detail": self.error,
+            "cert_expires_at": self.cert_expires_at,
+            "dns_answer": self.dns_answer,
+        })
+    }
+
+    /// Résultat envoyé par une sonde (même forme que `to_json`).
+    pub fn from_report(v: &serde_json::Value) -> Option<Self> {
+        let status = match v.get("status")?.as_str()? {
+            "up" => Status::Up,
+            "degraded" => Status::Degraded,
+            "down" => Status::Down,
+            _ => return None,
+        };
+        let u32_of = |k: &str| v.get(k).and_then(serde_json::Value::as_u64).and_then(|n| u32::try_from(n).ok());
+        Some(Self {
+            status,
+            http_status: u32_of("http_status").and_then(|n| u16::try_from(n).ok()),
+            latency_ms: u32_of("latency_ms"),
+            error: v.get("error_detail").or_else(|| v.get("error")).and_then(serde_json::Value::as_str).map(|e| truncate(e.to_owned())),
+            metric: v.get("metric").and_then(serde_json::Value::as_f64),
+            cert_expires_at: v.get("cert_expires_at").and_then(serde_json::Value::as_str).and_then(|d| d.parse().ok()),
+            dns_answer: v.get("dns_answer").and_then(serde_json::Value::as_str).map(|d| d.chars().take(1024).collect()),
+        })
+    }
+
     fn down(msg: impl Into<String>) -> Self {
         Self { status: Status::Down, http_status: None, latency_ms: None, error: Some(truncate(msg.into())), metric: None, cert_expires_at: None, dns_answer: None }
     }

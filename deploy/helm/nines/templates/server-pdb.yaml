@@ -1,0 +1,13 @@
+{{- if and .Values.server.enabled (gt (int .Values.server.replicaCount) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "nines.fullname" . }}
+  labels:
+    {{- include "nines.labels" (list . "server") | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.server.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "nines.selectorLabels" (list . "server") | nindent 6 }}
+{{- end }}

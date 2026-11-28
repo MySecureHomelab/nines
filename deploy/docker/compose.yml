@@ -25,6 +25,9 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-false}
       # Plain http on a host other than localhost needs false (the session cookie is Secure).
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      # Emails to status page subscribers (optional): smtps://user:pass@smtp.example.com:465
+      SMTP_URL: ${SMTP_URL:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     ports:
       - "8080:8080"
 

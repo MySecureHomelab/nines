@@ -76,6 +76,7 @@ pub fn tr(lang: &str, key: &str) -> &'static str {
         "high" => "High", "Élevée";
         "critical" => "Critical", "Critique";
         "subscribe_feed" => "Incident feed", "Flux des incidents";
+        "subscribe" => "Subscribe", "S'abonner";
         "times_utc" => "Times in UTC", "Heures en UTC";
         "bars_hint" => "Drag across the bars to see a period", "Glissez sur les barres pour voir une période";
     }

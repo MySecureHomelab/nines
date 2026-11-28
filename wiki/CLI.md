@@ -61,7 +61,7 @@ Each run takes the URL and token from, in order: `--url` / `--token`, the
 | `nines backup export [-o FILE]` | Export the configuration (stdout by default). |
 | `nines backup import FILE` | Import a backup (creates what does not exist). |
 | `nines agent docker [--source S] [--interval N] [--once]` | Sync monitors declared in Docker labels, see [Auto-discovery](Auto-Discovery). |
-| `nines agent kubernetes [--source S] [--namespace NS] [--api-server URL] [--once]` | Sync monitors declared in Kubernetes annotations. |
+| `nines agent kubernetes [--source S] [--namespace NS] [--api-server URL] [--once]` | Sync monitors declared in Kubernetes annotations and [`NinesMonitor` resources](Auto-Discovery#ninesmonitor-resources), and write each `NinesMonitor`'s `status` (app id, `synced` or `error`). |
 | `nines api METHOD PATH [-d DATA]` | Raw call to any endpoint; prints the JSON response. |
 
 Add `--json` to any command to print the raw API response instead of a table,
@@ -71,7 +71,7 @@ for scripts and `jq`.
 
 `nines api` covers every route of the API, including the ones without a
 dedicated command (channels, maintenance, on-call, users, tokens, settings,
-reports). A path without a leading `/` is relative to `/api/`. The body is a
+reports, integrations, probes, subscribers, check now). A path without a leading `/` is relative to `/api/`. The body is a
 JSON string, `@file` to read a file, or `-` for stdin.
 
 ```bash
@@ -79,6 +79,8 @@ nines api GET settings
 nines api GET "reports/sla?month=2026-11"
 nines api PATCH apps/3 -d '{"degraded_ms": 800}'
 nines api POST maintenances -d @maintenance.json
+nines api POST apps/3/check                      # run a check now
+nines api POST probes -d '{"name": "eu-west"}'   # prints the probe token once
 nines api GET /health
 ```
 

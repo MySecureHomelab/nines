@@ -33,6 +33,41 @@ publishes it.
 - Status pages: click and drag across the uptime bars to see the uptime,
   downtime and degraded time of a period. "Powered by nines" links to the
   repository.
+- Status page subscribers: with the new `subscriptions` page option, visitors
+  subscribe by email (double opt-in, needs `SMTP_URL` and `SMTP_FROM`), Slack
+  or HTTPS webhook, for all services or a selection. They receive public
+  incidents (declaration, updates, resolution, automatic incidents included)
+  and public maintenance (when scheduled ahead and when it starts), in the
+  page's language. Signed confirmation and unsubscribe links, one-click
+  unsubscribe (RFC 8058), destinations encrypted and masked in the admin,
+  retries, 10 subscriptions per IP per hour. Admin page per status page and
+  `GET /api/subscribers`, `DELETE /api/subscribers/{id}` (admin). Migration
+  `0011`.
+- Monitors: **Test** in the app form runs the check with the unsaved values
+  (stored secrets reused when masked) without recording anything; **Check
+  now** on the app page and `POST /api/apps/{id}/check` (editor) run and
+  record a check immediately.
+- Integrations (inbound webhooks): `POST /hooks/{token}` accepts Prometheus
+  Alertmanager, Grafana and generic JSON alerts, declares one incident per
+  alert fingerprint (default severity, severity label mapping, affected apps,
+  public flag), ignores repeats and resolves the incident when the alert
+  resolves. Incidents notify channels and subscribers. Admin › Integrations and
+  `GET/POST /api/inbound-hooks`, `DELETE /api/inbound-hooks/{id}` (editor).
+  Migration `0012`.
+- Multi-region probes: `nines-server probe` (`NINES_URL`, `NINES_PROBE_TOKEN`)
+  runs checks from other networks and reports them. Apps get locations
+  (`local_check`, `probe_ids`, `quorum`; 0 = majority): down only when the
+  quorum of fresh location results agrees, degraded otherwise, with a
+  Locations table on the app page. Admin › Probes and `GET/POST /api/probes`,
+  `DELETE /api/probes/{id}` (admin); probe API `GET /api/probe/jobs`,
+  `POST /api/probe/results`. Helm values `probes`. Migration `0013`.
+- Kubernetes: `NinesMonitor` custom resource (`nines.io/v1alpha1`,
+  `deploy/kubernetes/crds/ninesmonitor.yaml`), read by `nines agent
+  kubernetes`, which writes `appId`, `state` (`synced` or `error`), `message`,
+  `observedGeneration` and `lastSyncedAt` in its status when they change.
+  `POST /api/sync` returns `ids` (external id to app id).
+- Helm chart in `deploy/helm/nines`: server, bundled MariaDB or external
+  database, Kubernetes agent, probes and the `NinesMonitor` CRD.
 
 ### Changed
 - Status pages: each daily bar is proportional, with only the share of down
