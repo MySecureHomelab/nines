@@ -33,3 +33,4 @@
 
 **Reference**
 - [API](API)
+- [CLI](CLI)

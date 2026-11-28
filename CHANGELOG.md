@@ -8,6 +8,12 @@ publishes it.
 
 ## [Unreleased]
 
+### Added
+- `nines` command-line client (`crates/nines-cli`), authenticated with an API
+  token: login, status (exit code 1 when an app is down), apps, incidents,
+  alerts, backup and raw API calls, with `--json` output. Shipped in the Docker
+  image.
+
 ## [0.1.0] - 2026-11-28
 
 First release.

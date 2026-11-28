@@ -39,6 +39,7 @@ single Rust binary backed by MariaDB.
 | [Backup and restore](Backup-and-Restore) | JSON export of the configuration, merge import. |
 | [Metrics](Metrics) | Prometheus endpoint. |
 | [API](API) | JSON API for everything above, described by an OpenAPI 3.1 file. |
+| [CLI](CLI) | `nines` command-line client: status, apps, incidents, alerts, backups and raw API calls. |
 
 ## Quick start
 

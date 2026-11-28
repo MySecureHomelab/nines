@@ -140,6 +140,21 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
 
 [`openapi.yaml`](openapi.yaml) describes every route, its schemas and the role it requires. Overview and more examples: [API](https://github.com/MySecureHomelab/nines/wiki/API).
 
+## CLI
+
+`nines` drives an instance from the terminal with an API token (an admin's, for every command):
+
+```bash
+cargo install --path crates/nines-cli
+nines login https://status.example.com        # prompts for the token
+nines status                                   # exit code 1 when something is down
+nines apps create --name Database --type tcp --target db.internal:5432 --retries 1
+nines incidents declare --title "Search is slow" --message "Investigating." --app 3
+nines api GET "reports/sla?month=2026-11"      # any endpoint
+```
+
+It is also in the Docker image: `docker compose exec -e NINES_URL=http://127.0.0.1:8080 -e NINES_TOKEN=nines_... server nines status`. See [CLI](https://github.com/MySecureHomelab/nines/wiki/CLI).
+
 ## Documentation
 
 The [wiki](https://github.com/MySecureHomelab/nines/wiki) covers every feature in detail:
@@ -151,7 +166,7 @@ The [wiki](https://github.com/MySecureHomelab/nines/wiki) covers every feature i
 | [Troubleshooting](https://github.com/MySecureHomelab/nines/wiki/Troubleshooting) | [Alerting](https://github.com/MySecureHomelab/nines/wiki/Alerting) | [Status pages](https://github.com/MySecureHomelab/nines/wiki/Status-Pages) | [Audit log](https://github.com/MySecureHomelab/nines/wiki/Audit-Log) |
 | [Security](https://github.com/MySecureHomelab/nines/wiki/Security) | [Notification channels](https://github.com/MySecureHomelab/nines/wiki/Notification-Channels) | | [SLA reports](https://github.com/MySecureHomelab/nines/wiki/SLA-Reports) |
 | [Multi-instance](https://github.com/MySecureHomelab/nines/wiki/Multi-Instance) | [On-call](https://github.com/MySecureHomelab/nines/wiki/On-Call) | | [Backup and restore](https://github.com/MySecureHomelab/nines/wiki/Backup-and-Restore) |
-| [API](https://github.com/MySecureHomelab/nines/wiki/API) | | | [Metrics](https://github.com/MySecureHomelab/nines/wiki/Metrics) |
+| [API](https://github.com/MySecureHomelab/nines/wiki/API) · [CLI](https://github.com/MySecureHomelab/nines/wiki/CLI) | | | [Metrics](https://github.com/MySecureHomelab/nines/wiki/Metrics) |
 
 A GitHub Action rebuilds the wiki from the [`wiki/`](wiki) folder of this repository on every push to `main`. Edit the files here, not in the wiki UI.
 
@@ -167,6 +182,7 @@ cargo clippy -p nines-server
 
 | Path | Content |
 | --- | --- |
+| `crates/nines-cli` | `nines` command-line client |
 | `crates/nines-server/src` | Server: actix-web handlers, scheduler, monitors, notification workers |
 | `crates/nines-server/migrations` | SQL migrations (`NNNN_name.sql`), embedded at build time and applied at start-up |
 | `crates/nines-server/templates` | Server-rendered pages (askama) |
