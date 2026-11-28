@@ -66,9 +66,10 @@ before upgrading.
 1. Bump `version` under `[workspace.package]` in `Cargo.toml` and move the
    `Unreleased` entries of `CHANGELOG.md` under a `## [x.y.z] - date` heading.
 2. Commit and push to `main`.
-3. Run the **Release** workflow from the Actions tab (amd64, or amd64 and arm64).
-   It pushes `ghcr.io/<owner>/nines:<version>` and `:latest`, tags `v<version>`
-   and creates the GitHub release from the changelog section. Running it again
+3. Run the **Release** workflow from the Actions tab (or
+   `gh workflow run release.yml`). It builds amd64 and arm64 in parallel on native
+   runners, pushes the multi-arch `ghcr.io/<owner>/nines:<version>` and `:latest`,
+   tags `v<version>` and creates the GitHub release from the changelog section. Running it again
    for the same version pushes the image again and leaves the release as is.
 
 The first push creates the package as private; make it public once from the

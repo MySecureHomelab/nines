@@ -1,0 +1,48 @@
+# nines with the published image: MariaDB + server.
+#
+#   create .env with the variables below, then:
+#   docker compose up -d
+#   docker compose logs nines | grep -A1 "Admin account created"
+#
+# .env:
+#   SECRET_KEY=        # openssl rand -hex 32, never change it afterwards
+#   DB_PASSWORD=       # openssl rand -hex 16
+#   PUBLIC_URL=https://status.example.com
+#   ADMIN_EMAIL=you@example.com
+services:
+  nines:
+    image: ghcr.io/mysecurehomelab/nines:1.0.0
+    restart: unless-stopped
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql://nines:${DB_PASSWORD:?set DB_PASSWORD}@mariadb:3306/nines
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@localhost}
+      # Behind a reverse proxy (Traefik, Caddy, nginx): read the client IP from X-Forwarded-For.
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      # Plain http on a host other than localhost needs false (the session cookie is Secure).
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    ports:
+      - "8080:8080"
+
+  mariadb:
+    image: mariadb:11
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: nines
+      MARIADB_USER: nines
+      MARIADB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+    volumes:
+      - mariadb:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  mariadb:

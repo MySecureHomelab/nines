@@ -1,21 +1,14 @@
 name: Release
 
-# Builds the Docker image and pushes it to the GitHub Container Registry as
+# Builds the Docker image for amd64 and arm64 in parallel on native runners (no
+# emulation), pushes it to the GitHub Container Registry as
 # ghcr.io/<owner>/nines:<version> and :latest, where <version> is
-# workspace.package.version from Cargo.toml. Then tags v<version> and creates
-# the GitHub release from the matching CHANGELOG.md section (skipped if the
-# release already exists). Run it from the Actions tab.
+# workspace.package.version from Cargo.toml, then tags v<version> and creates the
+# GitHub release from the matching CHANGELOG.md section (skipped if the release
+# already exists). Run it from the Actions tab.
 
 on:
   workflow_dispatch:
-    inputs:
-      platforms:
-        description: "Target platforms (arm64 builds under emulation and is much slower)"
-        type: choice
-        default: linux/amd64
-        options:
-          - linux/amd64
-          - linux/amd64,linux/arm64
 
 permissions:
   contents: write
@@ -26,12 +19,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  meta:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      image: ${{ steps.meta.outputs.image }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
       - name: Read version
         id: meta
         run: |
@@ -41,14 +35,25 @@ jobs:
             echo "::error::workspace.package.version not found in Cargo.toml"
             exit 1
           fi
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "image=$image" >> "$GITHUB_OUTPUT"
-          echo "Releasing $image:$version"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "Releasing ghcr.io/${GITHUB_REPOSITORY,,}:$version"
 
-      - name: Set up QEMU
-        if: contains(inputs.platforms, 'arm64')
-        uses: docker/setup-qemu-action@v3
+  build:
+    needs: meta
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
@@ -60,30 +65,79 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      # Pushed by digest only: the merge job puts the tags on the multi-arch index.
+      - name: Build and push ${{ matrix.arch }}
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: ${{ inputs.platforms }}
-          push: true
-          tags: |
-            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
-            ${{ steps.meta.outputs.image }}:latest
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ needs.meta.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+            org.opencontainers.image.version=${{ needs.meta.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.title=nines
             org.opencontainers.image.description=Self-hosted status pages and uptime monitoring
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [meta, build]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      IMAGE: ${{ needs.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the multi-arch image
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          set -euo pipefail
+          refs=()
+          for d in *; do refs+=("$IMAGE@sha256:$d"); done
+          docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --annotation "index:org.opencontainers.image.description=Self-hosted status pages and uptime monitoring" \
+            --annotation "index:org.opencontainers.image.licenses=MIT" \
+            -t "$IMAGE:$VERSION" -t "$IMAGE:latest" "${refs[@]}"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
 
       - name: Tag and create the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          IMAGE: ${{ steps.meta.outputs.image }}
         run: |
           set -euo pipefail
           tag="v$VERSION"
@@ -95,5 +149,5 @@ jobs:
           notes="$(awk -v v="$VERSION" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md)"
           [ -n "$notes" ] || notes="Release $tag."
           # shellcheck disable=SC2016 # the backticks are Markdown, not a substitution
-          printf '%s\n\n## Docker image\n\n```bash\ndocker pull %s:%s\n```\n' "$notes" "$IMAGE" "$VERSION" > notes.md
+          printf '%s\n\n## Docker image\n\n`linux/amd64` and `linux/arm64`:\n\n```bash\ndocker pull %s:%s\n```\n' "$notes" "$IMAGE" "$VERSION" > notes.md
           gh release create "$tag" --target "$GITHUB_SHA" --title "nines $tag" --notes-file notes.md
