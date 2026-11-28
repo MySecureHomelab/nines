@@ -3,7 +3,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::MySqlPool;
 
-use crate::auth::Admin;
+use crate::auth::{Editor, Viewer};
 use crate::error::{ApiError, ApiResult};
 
 // ---------- Groupes ----------
@@ -40,7 +40,7 @@ async fn fetch_group(pool: &MySqlPool, id: u64) -> ApiResult<Group> {
     )
 }
 
-pub async fn list_groups(_: Admin, pool: Data<MySqlPool>) -> ApiResult<HttpResponse> {
+pub async fn list_groups(_: Viewer, pool: Data<MySqlPool>) -> ApiResult<HttpResponse> {
     let groups: Vec<Group> =
         sqlx::query_as("SELECT id, name, created_at FROM app_groups ORDER BY name")
             .fetch_all(pool.get_ref())
@@ -49,7 +49,7 @@ pub async fn list_groups(_: Admin, pool: Data<MySqlPool>) -> ApiResult<HttpRespo
 }
 
 pub async fn create_group(
-    _: Admin,
+    _: Editor,
     pool: Data<MySqlPool>,
     body: web::Json<GroupBody>,
 ) -> ApiResult<HttpResponse> {
@@ -89,7 +89,7 @@ pub async fn remove_group(pool: &MySqlPool, id: u64) -> ApiResult<()> {
 }
 
 pub async fn update_group(
-    _: Admin,
+    _: Editor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
     body: web::Json<GroupBody>,
@@ -100,7 +100,7 @@ pub async fn update_group(
 }
 
 pub async fn delete_group(
-    _: Admin,
+    _: Editor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> ApiResult<HttpResponse> {
@@ -115,6 +115,9 @@ pub struct App {
     pub id: u64,
     pub group_id: Option<u64>,
     pub name: String,
+    pub public_name: Option<String>,
+    pub description: Option<String>,
+    pub public: bool,
     pub enabled: bool,
     pub check_type: String,
     pub url: String,
@@ -133,7 +136,7 @@ pub struct App {
 macro_rules! app_select {
     ($tail:literal) => {
         concat!(
-            "SELECT id, group_id, name, enabled, CAST(check_type AS CHAR) AS check_type, url,
+            "SELECT id, group_id, name, public_name, description, public, enabled, CAST(check_type AS CHAR) AS check_type, url,
              expected_status, interval_seconds, timeout_seconds, alert_after,
              CAST(auto_incident AS CHAR) AS auto_incident, CAST(status AS CHAR) AS status,
              last_checked_at, created_at, updated_at FROM apps ",
@@ -146,6 +149,9 @@ macro_rules! app_select {
 pub struct AppFields {
     pub group_id: Option<u64>,
     pub name: String,
+    pub public_name: Option<String>,
+    pub description: Option<String>,
+    pub public: bool,
     pub enabled: bool,
     pub url: String,
     pub expected_status: u16,
@@ -158,6 +164,32 @@ pub struct AppFields {
 impl AppFields {
     pub fn validate(mut self) -> ApiResult<Self> {
         self.name = valid_name(&self.name)?;
+        self.public_name = self
+            .public_name
+            .map(|n| n.trim().to_owned())
+            .filter(|n| !n.is_empty());
+        if self
+            .public_name
+            .as_ref()
+            .is_some_and(|n| n.chars().count() > 128)
+        {
+            return Err(ApiError::BadRequest(
+                "public name must be at most 128 characters".into(),
+            ));
+        }
+        self.description = self
+            .description
+            .map(|d| d.trim().to_owned())
+            .filter(|d| !d.is_empty());
+        if self
+            .description
+            .as_ref()
+            .is_some_and(|d| d.chars().count() > 255)
+        {
+            return Err(ApiError::BadRequest(
+                "description must be at most 255 characters".into(),
+            ));
+        }
         self.url = self.url.trim().to_owned();
         let url = reqwest::Url::parse(&self.url)
             .map_err(|_| ApiError::BadRequest("invalid url".into()))?;
@@ -200,6 +232,9 @@ impl AppFields {
 #[derive(Deserialize)]
 pub struct CreateApp {
     name: String,
+    public_name: Option<String>,
+    description: Option<String>,
+    public: Option<bool>,
     url: String,
     group_id: Option<u64>,
     enabled: Option<bool>,
@@ -211,6 +246,10 @@ pub struct CreateApp {
 }
 
 /// Distingue `"group_id": null` (retirer du groupe) d'un champ absent (ne rien changer).
+fn present_str<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
+
 fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<u64>>, D::Error> {
     Option::deserialize(d).map(Some)
 }
@@ -218,6 +257,11 @@ fn present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Option<u64>>, D::Er
 #[derive(Deserialize)]
 pub struct PatchApp {
     name: Option<String>,
+    #[serde(default, deserialize_with = "present_str")]
+    public_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_str")]
+    description: Option<Option<String>>,
+    public: Option<bool>,
     url: Option<String>,
     #[serde(default, deserialize_with = "present")]
     group_id: Option<Option<u64>>,
@@ -242,7 +286,7 @@ pub struct AppFilter {
 }
 
 pub async fn list_apps(
-    _: Admin,
+    _: Viewer,
     pool: Data<MySqlPool>,
     q: web::Query<AppFilter>,
 ) -> ApiResult<HttpResponse> {
@@ -256,7 +300,7 @@ pub async fn list_apps(
 }
 
 pub async fn get_app(
-    _: Admin,
+    _: Viewer,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> ApiResult<HttpResponse> {
@@ -264,7 +308,7 @@ pub async fn get_app(
 }
 
 pub async fn create_app(
-    _: Admin,
+    _: Editor,
     pool: Data<MySqlPool>,
     body: web::Json<CreateApp>,
 ) -> ApiResult<HttpResponse> {
@@ -272,6 +316,9 @@ pub async fn create_app(
     let f = AppFields {
         group_id: b.group_id,
         name: b.name,
+        public_name: b.public_name,
+        description: b.description,
+        public: b.public.unwrap_or(true),
         enabled: b.enabled.unwrap_or(true),
         url: b.url,
         expected_status: b.expected_status.unwrap_or(200),
@@ -287,11 +334,15 @@ pub async fn create_app(
 
 pub async fn insert_app(pool: &MySqlPool, f: &AppFields) -> ApiResult<u64> {
     let res = sqlx::query(
-        "INSERT INTO apps (group_id, name, enabled, url, expected_status, interval_seconds, timeout_seconds, alert_after, auto_incident)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO apps (group_id, name, public_name, description, public, enabled, url, expected_status,
+                           interval_seconds, timeout_seconds, alert_after, auto_incident)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(f.group_id)
     .bind(&f.name)
+    .bind(&f.public_name)
+    .bind(&f.description)
+    .bind(f.public)
     .bind(f.enabled)
     .bind(&f.url)
     .bind(f.expected_status)
@@ -307,11 +358,14 @@ pub async fn insert_app(pool: &MySqlPool, f: &AppFields) -> ApiResult<u64> {
 /// next_check_at = maintenant : la nouvelle config est vérifiée tout de suite.
 pub async fn save_app(pool: &MySqlPool, id: u64, f: &AppFields) -> ApiResult<()> {
     sqlx::query(
-        "UPDATE apps SET group_id = ?, name = ?, enabled = ?, url = ?, expected_status = ?,
+        "UPDATE apps SET group_id = ?, name = ?, public_name = ?, description = ?, public = ?, enabled = ?, url = ?, expected_status = ?,
          interval_seconds = ?, timeout_seconds = ?, alert_after = ?, auto_incident = ?, next_check_at = NOW(3) WHERE id = ?",
     )
     .bind(f.group_id)
     .bind(&f.name)
+    .bind(&f.public_name)
+    .bind(&f.description)
+    .bind(f.public)
     .bind(f.enabled)
     .bind(&f.url)
     .bind(f.expected_status)
@@ -337,7 +391,7 @@ pub async fn remove_app(pool: &MySqlPool, id: u64) -> ApiResult<()> {
 }
 
 pub async fn update_app(
-    _: Admin,
+    _: Editor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
     body: web::Json<PatchApp>,
@@ -348,6 +402,9 @@ pub async fn update_app(
     let f = AppFields {
         group_id: p.group_id.unwrap_or(cur.group_id),
         name: p.name.unwrap_or(cur.name),
+        public_name: p.public_name.unwrap_or(cur.public_name),
+        description: p.description.unwrap_or(cur.description),
+        public: p.public.unwrap_or(cur.public),
         enabled: p.enabled.unwrap_or(cur.enabled),
         url: p.url.unwrap_or(cur.url),
         expected_status: p.expected_status.unwrap_or(cur.expected_status),
@@ -362,7 +419,7 @@ pub async fn update_app(
 }
 
 pub async fn delete_app(
-    _: Admin,
+    _: Editor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> ApiResult<HttpResponse> {
@@ -395,7 +452,7 @@ pub struct ChecksQuery {
 
 /// Derniers checks d'une app, du plus récent au plus ancien (100 par défaut, 1000 max).
 pub async fn list_checks(
-    _: Admin,
+    _: Viewer,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
     q: web::Query<ChecksQuery>,

@@ -1,4 +1,6 @@
 //! Pages admin de l'alerting : panneau des alertes, détail, canaux de notification.
+// Les templates comparent des littéraux de boucle via .to_string() (askama les type en &&str).
+#![allow(clippy::cmp_owned)]
 use actix_web::{
     HttpRequest,
     http::StatusCode,
@@ -14,8 +16,8 @@ use crate::channels::{self, ChannelInput};
 use crate::error::ApiError;
 use crate::notify::{self, CATEGORIES, FieldType, KINDS, human_duration};
 use crate::pages::{
-    CheckRow, PageAdmin, PageError, PageResult, Shell, Stat, human, iso, latency_label, redirect,
-    render, same_origin, shell,
+    CheckRow, PageAdmin, PageEditor, PageError, PageResult, PageViewer, Shell, Stat, human, iso,
+    latency_label, redirect, render, same_origin, shell,
 };
 use crate::svg;
 
@@ -154,7 +156,7 @@ struct ChipDb {
     status: String,
 }
 
-pub async fn alerts(PageAdmin(user): PageAdmin, pool: Data<MySqlPool>) -> PageResult {
+pub async fn alerts(PageViewer(user): PageViewer, pool: Data<MySqlPool>) -> PageResult {
     let active: Vec<AlertDb> = sqlx::query_as(alert_select!(
         "WHERE al.resolved_at IS NULL ORDER BY al.started_at DESC"
     ))
@@ -322,7 +324,7 @@ struct CheckDb {
 }
 
 pub async fn alert_detail(
-    PageAdmin(user): PageAdmin,
+    PageViewer(user): PageViewer,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> PageResult {
@@ -446,7 +448,7 @@ pub async fn alert_detail(
 
 pub async fn alert_ack(
     req: HttpRequest,
-    PageAdmin(user): PageAdmin,
+    PageEditor(user): PageEditor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> PageResult {
@@ -460,7 +462,7 @@ pub async fn alert_ack(
 
 pub async fn delivery_retry(
     req: HttpRequest,
-    _: PageAdmin,
+    _: PageEditor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> PageResult {
@@ -505,7 +507,7 @@ struct ChannelStats {
     failed: i64,
 }
 
-pub async fn channels(PageAdmin(user): PageAdmin, pool: Data<MySqlPool>) -> PageResult {
+pub async fn channels(PageViewer(user): PageViewer, pool: Data<MySqlPool>) -> PageResult {
     let list = channels::list(&pool).await?;
     let stats: Vec<ChannelStats> = sqlx::query_as(
         "SELECT channel_id, CAST(SUM(status = 'sent') AS SIGNED) AS sent, CAST(SUM(status = 'failed') AS SIGNED) AS failed
@@ -655,6 +657,13 @@ struct ChannelForm {
     error: Option<String>,
     notice: Option<String>,
     deliveries: Vec<DeliveryRow>,
+    events: Vec<(&'static str, &'static str, bool)>,
+    min_severity: String,
+    escalate_after_minutes: u32,
+    quiet_start: String,
+    quiet_end: String,
+    title_template: String,
+    body_template: String,
 }
 
 /// Valeurs saisies (ou stockées), clés de config sans préfixe.
@@ -665,6 +674,7 @@ struct FormState {
     config: Map<String, Value>,
     app_ids: Vec<u64>,
     group_ids: Vec<u64>,
+    options: channels::Options,
 }
 
 fn parse_form(body: &Bytes) -> Result<FormState, PageError> {
@@ -677,6 +687,10 @@ fn parse_form(body: &Bytes) -> Result<FormState, PageError> {
         config: Map::new(),
         app_ids: Vec::new(),
         group_ids: Vec::new(),
+        options: channels::Options {
+            events: Vec::new(),
+            ..Default::default()
+        },
     };
     for (k, v) in pairs {
         match k.as_str() {
@@ -685,6 +699,13 @@ fn parse_form(body: &Bytes) -> Result<FormState, PageError> {
             "all_apps" => st.all_apps = true,
             "apps" => st.app_ids.extend(v.parse::<u64>().ok()),
             "groups" => st.group_ids.extend(v.parse::<u64>().ok()),
+            "events" => st.options.events.push(v),
+            "min_severity" => st.options.min_severity = v,
+            "escalate_after_minutes" => st.options.escalate_after_minutes = v.parse().unwrap_or(0),
+            "quiet_start" => st.options.quiet_start = Some(v),
+            "quiet_end" => st.options.quiet_end = Some(v),
+            "title_template" => st.options.title_template = Some(v),
+            "body_template" => st.options.body_template = Some(v),
             _ => {
                 if let Some(key) = k.strip_prefix("cfg_") {
                     st.config.insert(key.to_owned(), Value::String(v));
@@ -804,6 +825,21 @@ async fn channel_form(
             error,
             notice,
             deliveries,
+            events: [
+                ("down", "Outage"),
+                ("up", "Recovery"),
+                ("reminder", "Reminder"),
+                ("incident", "Incident"),
+            ]
+            .into_iter()
+            .map(|(k, l)| (k, l, st.options.events.iter().any(|e| e == k)))
+            .collect(),
+            min_severity: st.options.min_severity.clone(),
+            escalate_after_minutes: st.options.escalate_after_minutes,
+            quiet_start: st.options.quiet_start.clone().unwrap_or_default(),
+            quiet_end: st.options.quiet_end.clone().unwrap_or_default(),
+            title_template: st.options.title_template.clone().unwrap_or_default(),
+            body_template: st.options.body_template.clone().unwrap_or_default(),
         }),
         failed,
     )
@@ -826,6 +862,7 @@ pub async fn channel_new(
         config: Map::new(),
         app_ids: Vec::new(),
         group_ids: Vec::new(),
+        options: channels::Options::default(),
     };
     channel_form(&pool, &user, kind, None, st, &Map::new(), None, None).await
 }
@@ -839,6 +876,7 @@ fn input_of(kind: &notify::Kind, st: &FormState) -> ChannelInput {
         config: st.config.clone(),
         app_ids: st.app_ids.clone(),
         group_ids: st.group_ids.clone(),
+        options: st.options.clone(),
     }
 }
 
@@ -887,6 +925,7 @@ pub async fn channel_edit(
         config: ch.config.clone(),
         app_ids: ch.app_ids.clone(),
         group_ids: ch.group_ids.clone(),
+        options: ch.options.clone(),
     };
     channel_form(
         &pool,
@@ -948,6 +987,7 @@ pub async fn channel_test(
         config: ch.config.clone(),
         app_ids: ch.app_ids.clone(),
         group_ids: ch.group_ids.clone(),
+        options: ch.options.clone(),
     };
     match result {
         Ok(()) => {

@@ -1,0 +1,4 @@
+<footer class="wrap footer mono small faint">
+  <span>{% if !c.hide_powered %}{{ c.t("powered_by") }}{% endif %}{% for l in c.footer %}{% if !c.hide_powered || !loop.first %} · {% endif %}<a href="{{ l.url }}" rel="noopener">{{ l.label }}</a>{% endfor %}</span>
+  <span><a href="{{ c.base }}/incidents.atom">{{ c.t("subscribe_feed") }}</a> · <a href="/login">{{ c.t("sign_in") }}</a></span>
+</footer>

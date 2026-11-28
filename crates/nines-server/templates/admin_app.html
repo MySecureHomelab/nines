@@ -10,7 +10,7 @@
     <h1 class="title-row">{{ app.name }} {% call ui::pill(status) %}{% endcall %}</h1>
     <p class="mono muted small ellipsis"><a href="{{ app.url }}" target="_blank" rel="noopener noreferrer">{{ app.url }}</a> · {{ group }} · {{ app.check_type }}</p>
   </div>
-  <div class="actions">
+  {% if shell.can_edit %}<div class="actions">
     <a class="btn" href="/admin/incidents/new?app={{ app.id }}">{% call ui::icon("zap") %}{% endcall %}Declare incident</a>
     <a class="btn" href="/admin/apps/{{ app.id }}/edit">{% call ui::icon("edit") %}{% endcall %}Edit</a>
     <form method="post" action="/admin/apps/{{ app.id }}/toggle">
@@ -19,7 +19,7 @@
     <form method="post" action="/admin/apps/{{ app.id }}/delete" data-confirm="Delete {{ app.name }} and its whole check history?">
       <button class="btn btn-danger" type="submit">{% call ui::icon("trash") %}{% endcall %}Delete</button>
     </form>
-  </div>
+  </div>{% endif %}
 </header>
 
 {% if let Some((iid, ititle)) = open_incident %}

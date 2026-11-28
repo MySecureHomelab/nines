@@ -17,6 +17,10 @@
       {% for g in groups %}<option value="{{ g.id }}"{% if g.selected %} selected{% endif %}>{{ g.name }}</option>{% endfor %}
     </select></span></label>
   </div>
+  <div class="grid-2">
+    <label class="field"><span>Public name <em class="faint">optional</em></span><span class="input"><input name="public_name" value="{{ f.public_name }}" maxlength="128" placeholder="Shown on status pages instead of the name"></span></label>
+    <label class="field"><span>Description <em class="faint">optional</em></span><span class="input"><input name="description" value="{{ f.description }}" maxlength="255" placeholder="One line under the name on status pages"></span></label>
+  </div>
   <label class="field"><span>URL</span><span class="input"><input type="url" name="url" value="{{ f.url }}" maxlength="2048" placeholder="https://example.com/health" required></span>
     <small class="faint">HTTP GET, redirects are followed.</small></label>
   <div class="grid-3">
@@ -30,6 +34,7 @@
       {% for (v, l) in [("off", "Off · alerts only"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("critical", "Critical")] %}<option value="{{ v }}"{% if f.auto_incident == *v %} selected{% endif %}>{{ l }}</option>{% endfor %}
     </select></span>
     <small class="faint">When an alert opens, declare an incident with this severity (or attach to the open one). It resolves itself when the app is back.</small></label>
+  <label class="check"><input type="checkbox" name="public"{% if f.public.is_some() %} checked{% endif %}><span>Visible on status pages</span></label>
   <label class="check"><input type="checkbox" name="enabled"{% if enabled %} checked{% endif %}><span>Monitoring enabled</span></label>
   <div class="form-foot">
     <a class="btn btn-ghost" href="{% if let Some(id) = edit_id %}/admin/apps/{{ id }}{% else %}/admin/apps{% endif %}">Cancel</a>

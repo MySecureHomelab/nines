@@ -11,7 +11,7 @@
     <p class="mono muted small">Alert #{{ id }} · started {{ started_human }} · {% if resolved %}lasted{% else %}ongoing for{% endif %} {{ duration }}</p>
   </div>
   <div class="actions">
-    {% if !acked && !resolved %}
+    {% if !acked && !resolved && shell.can_edit %}
     <form method="post" action="/admin/alerts/{{ id }}/ack"><button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}Acknowledge</button></form>
     {% endif %}
     {% if let Some(iid) = incident_id %}<a class="btn" href="/admin/incidents/{{ iid }}">{% call ui::icon("zap") %}{% endcall %}Incident #{{ iid }}</a>{% else %}<a class="btn" href="/admin/incidents/new?app={{ app_id }}">{% call ui::icon("zap") %}{% endcall %}Declare incident</a>{% endif %}

@@ -3,30 +3,24 @@
 {% block title %}Settings · {{ shell.instance }}{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div><span class="label">Instance</span><h1>Settings</h1></div>
+  <div><span class="label">Instance</span><h1>Settings</h1><p class="muted small">Branding of public pages lives in <a href="/admin/status-pages">Status pages</a>.</p></div>
 </header>
 <form class="panel form" method="post" action="/admin/settings">
   {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
   {% if saved %}<p class="notice" role="status">Settings saved.</p>{% endif %}
-  <div class="grid-2">
-    <label class="field"><span>Instance name</span><span class="input"><input name="instance_name" value="{{ s.instance_name }}" maxlength="64" required></span></label>
-    <label class="field"><span>Tagline</span><span class="input"><input name="tagline" value="{{ s.tagline }}" maxlength="160" placeholder="Live status of our services"></span></label>
+  <label class="field"><span>Instance name</span><span class="input"><input name="instance_name" value="{{ s.instance_name }}" maxlength="64" required></span><small class="faint">Shown in the admin and in notifications.</small></label>
+  <div class="grid-3">
+    <label class="field"><span>Raw check retention (days)</span><span class="input"><input type="number" name="retention_days" value="{{ s.retention_days }}" min="7" max="3650" required></span><small class="faint">Daily aggregates are kept forever.</small></label>
+    <label class="field"><span>Remind every (minutes)</span><span class="input"><input type="number" name="remind_every_minutes" value="{{ s.remind_every_minutes }}" min="0" max="1440" required></span><small class="faint">While an alert is not acknowledged. 0 = off.</small></label>
+    <label class="field"><span>SLA target (%)</span><span class="input"><input type="number" name="sla_target" value="{{ s.sla_target }}" min="50" max="100" step="0.001" required></span><small class="faint">Used by reports.</small></label>
   </div>
-  <fieldset class="field">
-    <legend>Status page background</legend>
-    <div class="bg-grid">
-      {% for b in backgrounds %}
-      <label class="bg-opt">
-        <input type="radio" name="background" value="{{ b.key }}"{% if b.selected %} checked{% endif %}>
-        <span class="bg-preview">{% if b.key != "none" %}<canvas data-dither="{{ b.key }}" data-static aria-hidden="true"></canvas>{% endif %}</span>
-        <span class="small">{{ b.label }}</span>
-      </label>
-      {% endfor %}
-    </div>
-  </fieldset>
-  <div class="form-foot">
-    <a class="btn btn-ghost" href="/" target="_blank" rel="noopener">{% call ui::icon("external") %}{% endcall %}Open status page</a>
-    <button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}Save settings</button>
-  </div>
+  <div class="form-foot"><button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}Save settings</button></div>
 </form>
+<section class="panel narrow">
+  <header class="panel-head"><h2>Environment</h2><span class="label">Set in .env</span></header>
+  <dl class="kv">
+    <div><dt class="label">Single sign-on (OIDC)</dt><dd>{% if sso %}{% call ui::pill("up") %}{% endcall %}{% else %}<span class="faint small">Not configured · OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET</span>{% endif %}</dd></div>
+    <div><dt class="label">Prometheus /metrics</dt><dd>{% if metrics %}{% call ui::pill("up") %}{% endcall %}{% else %}<span class="faint small">Off · set METRICS_TOKEN (16+ chars)</span>{% endif %}</dd></div>
+  </dl>
+</section>
 {% endblock %}

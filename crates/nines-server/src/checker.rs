@@ -23,7 +23,7 @@ struct Outcome {
 }
 
 /// Boucle de planification : toutes les 2s, lance les checks des apps arrivées à échéance.
-// ponytail: un seul process planifie ; pour plusieurs instances, verrouiller avec SELECT ... FOR UPDATE SKIP LOCKED.
+// Plusieurs instances possibles : chaque check est pris par un UPDATE conditionnel (une seule instance gagne).
 pub fn spawn(pool: MySqlPool) {
     let client = reqwest::Client::builder()
         .user_agent(concat!("nines/", env!("CARGO_PKG_VERSION")))
@@ -50,15 +50,20 @@ pub fn spawn(pool: MySqlPool) {
 
             for app in due {
                 // Reprogrammé avant de lancer : un check lent ne sera pas relancé en double.
-                if let Err(e) = sqlx::query(
-                    "UPDATE apps SET next_check_at = NOW(3) + INTERVAL interval_seconds SECOND WHERE id = ?",
+                match sqlx::query(
+                    "UPDATE apps SET next_check_at = NOW(3) + INTERVAL interval_seconds SECOND
+                     WHERE id = ? AND next_check_at <= NOW(3)",
                 )
                 .bind(app.id)
                 .execute(&pool)
                 .await
                 {
-                    error!("reschedule app {} failed: {e}", app.id);
-                    continue;
+                    Ok(r) if r.rows_affected() == 1 => {}
+                    Ok(_) => continue,
+                    Err(e) => {
+                        error!("reschedule app {} failed: {e}", app.id);
+                        continue;
+                    }
                 }
                 let (pool, client) = (pool.clone(), client.clone());
                 rt::spawn(async move {

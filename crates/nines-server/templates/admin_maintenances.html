@@ -1,0 +1,37 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% macro section(title, list) %}
+<section class="panel">
+  <header class="panel-head"><h2>{{ title }}</h2><span class="label">Times in UTC</span></header>
+  {% if list.is_empty() %}
+  <p class="empty">None.</p>
+  {% else %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Window</th><th>State</th><th>Starts</th><th>Ends</th><th class="hide-sm">Apps</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        {% for m in list %}
+        <tr>
+          <td><a class="row-link" href="/admin/maintenance/{{ m.id }}"><strong>{{ m.title }}</strong>{% if !m.public %}<span class="faint small">private</span>{% endif %}</a></td>
+          <td>{% call ui::pill(m.state) %}{% endcall %}</td>
+          <td class="mono small">{{ m.starts }}</td>
+          <td class="mono small">{{ m.ends }}</td>
+          <td class="hide-sm cell-wide"><span class="muted small ellipsis">{{ m.apps }}</span></td>
+          <td class="right">{% if shell.can_edit && m.state == "in_progress" %}<form method="post" action="/admin/maintenance/{{ m.id }}/end"><button class="btn btn-sm" type="submit">End now</button></form>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endmacro %}
+{% block title %}Maintenance · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><span class="label">Monitoring</span><h1>Maintenance windows</h1><p class="muted small">Checks keep running, but no alert opens and nobody is paged. The status page shows the window.</p></div>
+  {% if shell.can_edit %}<a class="btn btn-primary" href="/admin/maintenance/new">{% call ui::icon("plus") %}{% endcall %}Schedule maintenance</a>{% endif %}
+</header>
+{% call section("Upcoming and in progress", upcoming) %}{% endcall %}
+{% call section("Past", past) %}{% endcall %}
+{% endblock %}

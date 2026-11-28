@@ -180,6 +180,43 @@
     box.addEventListener("change", () => { if (target) target.hidden = box.checked; });
   });
 
+  // Dates absolues dans le fuseau du visiteur (pages publiques réglées en "local").
+  document.querySelectorAll("time[data-local]").forEach((el) => {
+    const t = new Date(el.dateTime);
+    if (!Number.isNaN(t.getTime())) el.textContent = t.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  });
+
+  // Glisser-déposer des lignes (ordre des apps et des groupes sur les status pages).
+  document.querySelectorAll("tbody[data-reorder]").forEach((body) => {
+    let dragged = null;
+    body.addEventListener("dragstart", (e) => {
+      dragged = e.target.closest("tr[data-id]");
+      if (dragged) dragged.classList.add("dragging");
+    });
+    body.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      const over = e.target.closest("tr[data-id]");
+      if (!dragged || !over || over === dragged) return;
+      const after = e.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
+      over.parentNode.insertBefore(dragged, after ? over.nextSibling : over);
+    });
+    body.addEventListener("dragend", () => {
+      if (!dragged) return;
+      dragged.classList.remove("dragging");
+      dragged = null;
+      const ids = [...body.querySelectorAll("tr[data-id]")].map((r) => Number(r.dataset.id));
+      fetch(body.dataset.reorder, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) })
+        .then((r) => { if (!r.ok) throw new Error(r.status); body.classList.add("saved"); setTimeout(() => body.classList.remove("saved"), 800); })
+        .catch(() => window.location.reload());
+    });
+  });
+
+  document.querySelectorAll("[data-print]").forEach((b) => b.addEventListener("click", () => window.print()));
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-confirm-click]");
+    if (b && !window.confirm(b.dataset.confirmClick)) e.preventDefault();
+  });
+
   // Confirmation avant les actions destructrices (pas d'onclick inline : CSP stricte).
   document.addEventListener("submit", (e) => {
     const msg = e.target.dataset && e.target.dataset.confirm;

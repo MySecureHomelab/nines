@@ -15,9 +15,9 @@ use sqlx::MySqlPool;
 use tracing::error;
 
 use crate::apps::{self, AppFields};
-use crate::auth::{self, Admin, AuthUser, LoginLimiter};
+use crate::auth::{self, AuthUser, LoginLimiter};
 use crate::error::ApiError;
-use crate::settings::{self, BACKGROUNDS, Settings};
+use crate::settings;
 use crate::svg;
 use crate::users;
 
@@ -59,7 +59,6 @@ impl ResponseError for PageError {
     fn error_response(&self) -> HttpResponse {
         match self.0 {
             ApiError::Unauthorized => redirect("/login"),
-            ApiError::Forbidden => redirect("/account"),
             _ => {
                 let page = ErrorPage {
                     code: self.status_code().as_u16(),
@@ -113,7 +112,7 @@ pub fn same_origin(req: &HttpRequest) -> Result<(), PageError> {
 }
 
 /// Utilisateur connecté ; sinon redirection vers /login.
-pub struct PageUser(AuthUser);
+pub struct PageUser(pub AuthUser);
 
 impl FromRequest for PageUser {
     type Error = PageError;
@@ -125,24 +124,43 @@ impl FromRequest for PageUser {
     }
 }
 
-/// Admin connecté ; un member est renvoyé vers /account.
-pub struct PageAdmin(pub AuthUser);
+/// Extracteurs de pages par rôle minimum. Un member (abonné public) qui tente l'admin est
+/// renvoyé vers /login, qui le redirige vers son compte ; les autres refus donnent une page 403.
+macro_rules! page_role {
+    ($name:ident, $min:expr) => {
+        pub struct $name(pub AuthUser);
 
-impl FromRequest for PageAdmin {
-    type Error = PageError;
-    type Future = Pin<Box<dyn Future<Output = Result<Self, PageError>>>>;
+        impl FromRequest for $name {
+            type Error = PageError;
+            type Future = Pin<Box<dyn Future<Output = Result<Self, PageError>>>>;
 
-    fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
-        let fut = Admin::from_request(req, payload);
-        Box::pin(async move { fut.await.map(|a| PageAdmin(a.0)).map_err(PageError) })
-    }
+            fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
+                let fut = AuthUser::from_request(req, payload);
+                Box::pin(async move {
+                    let user = fut.await.map_err(PageError)?;
+                    match auth::level(&user.role) {
+                        0 => Err(PageError(ApiError::Unauthorized)),
+                        l if l >= $min => Ok($name(user)),
+                        _ => Err(PageError(ApiError::Forbidden)),
+                    }
+                })
+            }
+        }
+    };
 }
+
+page_role!(PageViewer, 1);
+page_role!(PageEditor, 2);
+page_role!(PageAdmin, 3);
 
 /// Données communes au layout de l'espace connecté.
 pub struct Shell {
     pub instance: String,
     pub email: String,
     pub is_admin: bool,
+    /// Editor ou admin : peut modifier apps, incidents, maintenances.
+    pub can_edit: bool,
+    pub role: String,
     pub nav: &'static str,
     pub active_alerts: i64,
     pub open_incidents: i64,
@@ -153,7 +171,7 @@ pub async fn shell(
     user: &AuthUser,
     nav: &'static str,
 ) -> Result<Shell, PageError> {
-    let (active_alerts, open_incidents): (i64, i64) = if user.role == "admin" {
+    let (active_alerts, open_incidents): (i64, i64) = if auth::level(&user.role) >= 1 {
         sqlx::query_as(
             "SELECT (SELECT COUNT(*) FROM alerts WHERE resolved_at IS NULL),
                     (SELECT COUNT(*) FROM incidents WHERE status <> 'resolved')",
@@ -168,7 +186,9 @@ pub async fn shell(
         active_alerts,
         instance: settings::load(pool).await?.instance_name,
         email: user.email.clone(),
-        is_admin: user.role == "admin",
+        is_admin: auth::level(&user.role) >= 3,
+        can_edit: auth::level(&user.role) >= 2,
+        role: user.role.clone(),
         nav,
     })
 }
@@ -188,49 +208,73 @@ pub fn latency_label(ms: Option<i64>) -> String {
 // ---------- Requêtes de stats ----------
 
 #[derive(sqlx::FromRow)]
-struct AppRow {
-    id: u64,
-    group_id: Option<u64>,
-    group_name: Option<String>,
-    name: String,
-    url: String,
-    enabled: bool,
-    status: String,
-    last_checked_at: Option<DateTime<Utc>>,
+pub struct AppRow {
+    pub id: u64,
+    pub group_id: Option<u64>,
+    pub group_name: Option<String>,
+    pub group_collapsed: Option<bool>,
+    pub name: String,
+    pub public_name: Option<String>,
+    pub description: Option<String>,
+    pub public: bool,
+    pub url: String,
+    pub enabled: bool,
+    pub status: String,
+    pub last_checked_at: Option<DateTime<Utc>>,
 }
 
-async fn load_apps(pool: &MySqlPool) -> Result<Vec<AppRow>, sqlx::Error> {
+/// Ordre d'affichage : groupes puis apps selon leur `sort_order`, sans groupe en dernier.
+pub async fn load_apps(pool: &MySqlPool) -> Result<Vec<AppRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT a.id, a.group_id, g.name AS group_name, a.name, a.url, a.enabled,
-                CAST(a.status AS CHAR) AS status, a.last_checked_at
+        "SELECT a.id, a.group_id, g.name AS group_name, g.collapsed AS group_collapsed, a.name, a.public_name,
+                a.description, a.public, a.url, a.enabled, CAST(a.status AS CHAR) AS status, a.last_checked_at
          FROM apps a LEFT JOIN app_groups g ON g.id = a.group_id
-         ORDER BY g.name IS NULL, g.name, a.name",
+         ORDER BY g.id IS NULL, g.sort_order, g.name, a.sort_order, a.name",
     )
     .fetch_all(pool)
     .await
 }
 
 #[derive(sqlx::FromRow)]
-struct WindowStat {
-    app_id: u64,
-    up: i64,
-    total: i64,
-    avg_latency: Option<i64>,
+pub struct WindowStat {
+    pub app_id: u64,
+    pub up: i64,
+    pub total: i64,
+    pub avg_latency: Option<i64>,
 }
 
 /// Uptime et latence moyenne par app sur les `hours` dernières heures.
-async fn window_stats(
+/// Au-delà de 48 h, lu dans les agrégats journaliers (la table brute est purgée selon la rétention).
+pub async fn window_stats(
     pool: &MySqlPool,
     hours: i64,
 ) -> Result<HashMap<u64, WindowStat>, sqlx::Error> {
-    let rows: Vec<WindowStat> = sqlx::query_as(
-        "SELECT app_id, CAST(SUM(status = 'up') AS SIGNED) AS up, COUNT(*) AS total,
-                CAST(ROUND(AVG(latency_ms)) AS SIGNED) AS avg_latency
-         FROM checks WHERE checked_at >= NOW() - INTERVAL ? HOUR GROUP BY app_id",
-    )
-    .bind(hours)
-    .fetch_all(pool)
-    .await?;
+    let rows: Vec<WindowStat> = if hours <= 48 {
+        sqlx::query_as(
+            "SELECT app_id, CAST(SUM(status = 'up') AS SIGNED) AS up, COUNT(*) AS total,
+                    CAST(ROUND(AVG(latency_ms)) AS SIGNED) AS avg_latency
+             FROM checks WHERE checked_at >= NOW() - INTERVAL ? HOUR GROUP BY app_id",
+        )
+        .bind(hours)
+        .fetch_all(pool)
+        .await?
+    } else {
+        // Jours passés depuis les agrégats, aujourd'hui depuis la table brute (à jour à la seconde).
+        sqlx::query_as(
+            "SELECT app_id, CAST(SUM(up) AS SIGNED) AS up, CAST(SUM(total) AS SIGNED) AS total,
+                    CAST(ROUND(SUM(lsum) / NULLIF(SUM(lcount), 0)) AS SIGNED) AS avg_latency
+             FROM (
+                 SELECT app_id, up, total, latency_sum AS lsum, latency_count AS lcount
+                 FROM check_daily WHERE day >= UTC_DATE() - INTERVAL ? DAY AND day < UTC_DATE()
+                 UNION ALL
+                 SELECT app_id, SUM(status = 'up'), COUNT(*), COALESCE(SUM(latency_ms), 0), COUNT(latency_ms)
+                 FROM checks WHERE checked_at >= UTC_DATE() GROUP BY app_id
+             ) t GROUP BY app_id",
+        )
+        .bind(hours / 24)
+        .fetch_all(pool)
+        .await?
+    };
     Ok(rows.into_iter().map(|r| (r.app_id, r)).collect())
 }
 
@@ -243,14 +287,17 @@ struct DayBucket {
 }
 
 /// Uptime par jour (UTC) sur les `days` derniers jours, par app.
-// ponytail: agrège la table brute à chaque affichage ; table de rollup journalière quand l'historique grossit.
-async fn daily_uptime(
+pub async fn daily_uptime(
     pool: &MySqlPool,
     days: i64,
 ) -> Result<HashMap<u64, HashMap<NaiveDate, f64>>, sqlx::Error> {
+    // Jours passés : agrégats ; aujourd'hui : table brute (à jour à la seconde).
     let rows: Vec<DayBucket> = sqlx::query_as(
-        "SELECT app_id, DATE(checked_at) AS day, CAST(SUM(status = 'up') AS SIGNED) AS up, COUNT(*) AS total
-         FROM checks WHERE checked_at >= UTC_DATE() - INTERVAL ? DAY GROUP BY app_id, day",
+        "SELECT app_id, day, CAST(up AS SIGNED) AS up, CAST(total AS SIGNED) AS total
+         FROM check_daily WHERE day >= UTC_DATE() - INTERVAL ? DAY AND day < UTC_DATE()
+         UNION ALL
+         SELECT app_id, DATE(checked_at) AS day, CAST(SUM(status = 'up') AS SIGNED) AS up, COUNT(*) AS total
+         FROM checks WHERE checked_at >= UTC_DATE() GROUP BY app_id, DATE(checked_at)",
     )
     .bind(days - 1)
     .fetch_all(pool)
@@ -264,7 +311,7 @@ async fn daily_uptime(
     Ok(map)
 }
 
-fn day_series(
+pub fn day_series(
     days: i64,
     per_day: Option<&HashMap<NaiveDate, f64>>,
 ) -> Vec<(NaiveDate, Option<f64>)> {
@@ -307,42 +354,9 @@ async fn spark_points(
     Ok(map)
 }
 
-// ---------- Page publique ----------
+// ---------- Statut agrégé ----------
 
-struct PubApp {
-    name: String,
-    status: String,
-    uptime: String,
-    bars: String,
-}
-
-struct PubGroup {
-    name: String,
-    status: &'static str,
-    apps: Vec<PubApp>,
-}
-
-#[derive(Template)]
-#[template(path = "public.html")]
-struct PublicPage {
-    s: Settings,
-    banner: &'static str,
-    banner_text: &'static str,
-    gauge: String,
-    uptime_30: String,
-    avg_latency: String,
-    apps_up: usize,
-    apps_total: usize,
-    groups: Vec<PubGroup>,
-    updated: String,
-    updated_iso: String,
-    active_incidents: Vec<crate::pages_incidents::IncidentCard>,
-    recent_incidents: Vec<crate::pages_incidents::IncidentCard>,
-}
-
-const PUBLIC_DAYS: i64 = 90;
-
-fn group_status<'a>(statuses: impl Iterator<Item = &'a str>) -> &'static str {
+pub fn group_status<'a>(statuses: impl Iterator<Item = &'a str>) -> &'static str {
     let (mut any_down, mut any_up) = (false, false);
     for s in statuses {
         any_down |= s == "down";
@@ -356,80 +370,6 @@ fn group_status<'a>(statuses: impl Iterator<Item = &'a str>) -> &'static str {
     }
 }
 
-pub async fn public(pool: Data<MySqlPool>) -> PageResult {
-    let s = settings::load(&pool).await?;
-    // Les apps en pause ne sont pas affichées publiquement ; l'URL n'est jamais exposée.
-    let apps: Vec<AppRow> = load_apps(&pool)
-        .await?
-        .into_iter()
-        .filter(|a| a.enabled)
-        .collect();
-    let daily = daily_uptime(&pool, PUBLIC_DAYS).await?;
-    let month = window_stats(&pool, 24 * 30).await?;
-    let day = window_stats(&pool, 24).await?;
-
-    let mut groups: Vec<PubGroup> = Vec::new();
-    for a in &apps {
-        let name = a.group_name.clone().unwrap_or_else(|| "Services".into());
-        if groups.last().is_none_or(|g| g.name != name) {
-            groups.push(PubGroup {
-                name,
-                status: "none",
-                apps: Vec::new(),
-            });
-        }
-        let m = month.get(&a.id);
-        groups.last_mut().unwrap().apps.push(PubApp {
-            name: a.name.clone(),
-            status: a.status.clone(),
-            uptime: svg::fmt_pct(m.and_then(|m| svg::pct(m.up, m.total))),
-            bars: svg::uptime_bars(&day_series(PUBLIC_DAYS, daily.get(&a.id))),
-        });
-    }
-    for g in &mut groups {
-        g.status = group_status(g.apps.iter().map(|a| a.status.as_str()));
-    }
-
-    let ids: Vec<u64> = apps.iter().map(|a| a.id).collect();
-    let (up, total) = month
-        .values()
-        .filter(|m| ids.contains(&m.app_id))
-        .fold((0, 0), |(u, t), m| (u + m.up, t + m.total));
-    let lat: Vec<i64> = day
-        .values()
-        .filter(|d| ids.contains(&d.app_id))
-        .filter_map(|d| d.avg_latency)
-        .collect();
-    let uptime = svg::pct(up, total);
-    let apps_up = apps.iter().filter(|a| a.status == "up").count();
-    let (banner, banner_text) = match group_status(apps.iter().map(|a| a.status.as_str())) {
-        "up" => ("up", "All systems operational"),
-        "warn" => ("warn", "Partial outage"),
-        "down" => ("down", "Major outage"),
-        _ => ("none", "Awaiting first checks"),
-    };
-    let (active_incidents, recent_incidents) =
-        crate::pages_incidents::public_summary(&pool).await?;
-    let now = Utc::now();
-    render(PublicPage {
-        active_incidents,
-        recent_incidents,
-        s,
-        banner,
-        banner_text,
-        gauge: svg::gauge(uptime),
-        uptime_30: svg::fmt_pct(uptime),
-        avg_latency: latency_label(
-            (!lat.is_empty()).then(|| lat.iter().sum::<i64>() / lat.len() as i64),
-        ),
-        apps_up,
-        apps_total: apps.len(),
-        groups,
-        updated: human(now),
-        updated_iso: iso(now),
-    })
-}
-
 // ---------- Auth ----------
 
 #[derive(Template)]
@@ -440,6 +380,9 @@ struct AuthPage {
     register_allowed: bool,
     email: String,
     error: Option<String>,
+    /// Étape 2FA : jeton du challenge en cours.
+    challenge: Option<String>,
+    sso_label: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -450,7 +393,7 @@ pub struct AuthForm {
 }
 
 fn home_for(user: &AuthUser) -> &'static str {
-    if user.role == "admin" {
+    if auth::level(&user.role) >= 1 {
         "/admin"
     } else {
         "/account"
@@ -469,6 +412,8 @@ async fn auth_page(
         register_allowed: users::register_allowed(),
         email,
         error,
+        challenge: None,
+        sso_label: crate::oidc::button_label(),
     };
     let status = if page.error.is_some() {
         StatusCode::BAD_REQUEST
@@ -506,9 +451,53 @@ pub async fn login_submit(
     same_origin(&req)?;
     let form = form.into_inner();
     match auth::authenticate(&req, &pool, &limiter, &form.email, form.password).await {
-        Ok((user, token)) => Ok(logged_in(&user, &token)),
+        Ok(auth::Login::Session(user, token)) => Ok(logged_in(&user, &token)),
+        Ok(auth::Login::NeedsTotp(challenge)) => totp_page(&pool, challenge, None).await,
         Err(e @ (ApiError::BadRequest(_) | ApiError::TooManyRequests)) => {
             auth_page(&pool, false, form.email, Some(e.to_string())).await
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+async fn totp_page(pool: &MySqlPool, challenge: String, error: Option<String>) -> PageResult {
+    let failed = error.is_some();
+    let mut res = render(AuthPage {
+        instance: settings::load(pool).await?.instance_name,
+        register: false,
+        register_allowed: false,
+        email: String::new(),
+        error,
+        challenge: Some(challenge),
+        sso_label: None,
+    })?;
+    if failed {
+        *res.status_mut() = StatusCode::BAD_REQUEST;
+    }
+    Ok(res)
+}
+
+#[derive(Deserialize)]
+pub struct TotpForm {
+    challenge: String,
+    code: String,
+}
+
+pub async fn login_totp(
+    req: HttpRequest,
+    pool: Data<MySqlPool>,
+    limiter: Data<LoginLimiter>,
+    form: web::Form<TotpForm>,
+) -> PageResult {
+    same_origin(&req)?;
+    let form = form.into_inner();
+    match auth::complete_totp(&req, &pool, &limiter, &form.challenge, &form.code).await {
+        Ok((user, token)) => Ok(logged_in(&user, &token)),
+        Err(ApiError::BadRequest(msg)) if msg == "invalid code" => {
+            totp_page(&pool, form.challenge, Some(msg)).await
+        }
+        Err(e @ (ApiError::BadRequest(_) | ApiError::TooManyRequests)) => {
+            auth_page(&pool, false, String::new(), Some(e.to_string())).await
         }
         Err(e) => Err(e.into()),
     }
@@ -543,9 +532,10 @@ pub async fn register_submit(
     }
     match users::register_member(&pool, &form.email, form.password.clone()).await {
         Ok(_) => {
-            let (user, token) =
-                auth::authenticate(&req, &pool, &limiter, &form.email, form.password).await?;
-            Ok(logged_in(&user, &token))
+            match auth::authenticate(&req, &pool, &limiter, &form.email, form.password).await? {
+                auth::Login::Session(user, token) => Ok(logged_in(&user, &token)),
+                auth::Login::NeedsTotp(_) => Ok(redirect("/login")),
+            }
         }
         Err(e @ (ApiError::BadRequest(_) | ApiError::Conflict(_))) => {
             auth_page(&pool, true, form.email, Some(e.to_string())).await
@@ -563,76 +553,9 @@ pub async fn logout(req: HttpRequest, pool: Data<MySqlPool>) -> PageResult {
         .finish())
 }
 
-// ---------- Compte ----------
-
-#[derive(Template)]
-#[template(path = "account.html")]
-struct AccountPage {
-    shell: Shell,
-    role: String,
-    saved: bool,
-    error: Option<String>,
-}
-
 #[derive(Deserialize)]
 pub struct SavedQuery {
-    saved: Option<u8>,
-}
-
-pub async fn account(
-    PageUser(user): PageUser,
-    pool: Data<MySqlPool>,
-    q: web::Query<SavedQuery>,
-) -> PageResult {
-    render(AccountPage {
-        shell: shell(&pool, &user, "account").await?,
-        role: user.role,
-        saved: q.saved.is_some(),
-        error: None,
-    })
-}
-
-#[derive(Deserialize)]
-pub struct PasswordForm {
-    current_password: String,
-    new_password: String,
-    confirm: String,
-}
-
-pub async fn account_password(
-    req: HttpRequest,
-    PageUser(user): PageUser,
-    pool: Data<MySqlPool>,
-    form: web::Form<PasswordForm>,
-) -> PageResult {
-    same_origin(&req)?;
-    let form = form.into_inner();
-    let result = if form.new_password != form.confirm {
-        Err(ApiError::BadRequest("new passwords do not match".into()))
-    } else {
-        auth::update_password(
-            &req,
-            &pool,
-            user.id,
-            form.current_password,
-            form.new_password,
-        )
-        .await
-    };
-    match result {
-        Ok(()) => Ok(redirect("/account?saved=1")),
-        Err(ApiError::BadRequest(msg)) => {
-            let mut res = render(AccountPage {
-                shell: shell(&pool, &user, "account").await?,
-                role: user.role,
-                saved: false,
-                error: Some(msg),
-            })?;
-            *res.status_mut() = StatusCode::BAD_REQUEST;
-            Ok(res)
-        }
-        Err(e) => Err(e.into()),
-    }
+    pub saved: Option<u8>,
 }
 
 // ---------- Admin : vue d'ensemble & liste ----------
@@ -711,9 +634,10 @@ struct Overview {
     stats: Vec<Stat>,
     failures: Vec<Failure>,
     apps: Vec<AdminApp>,
+    reorder: bool,
 }
 
-pub async fn overview(PageAdmin(user): PageAdmin, pool: Data<MySqlPool>) -> PageResult {
+pub async fn overview(PageViewer(user): PageViewer, pool: Data<MySqlPool>) -> PageResult {
     let apps = admin_apps(&pool, None).await?;
     let day = window_stats(&pool, 24).await?;
     let (up, total) = day
@@ -731,6 +655,7 @@ pub async fn overview(PageAdmin(user): PageAdmin, pool: Data<MySqlPool>) -> Page
     .await?;
 
     render(Overview {
+        reorder: false,
         shell: shell(&pool, &user, "overview").await?,
         stats: vec![
             Stat {
@@ -793,6 +718,8 @@ struct AppsPage {
     all_active: bool,
     chips: Vec<GroupChip>,
     apps: Vec<AdminApp>,
+    /// Glisser-déposer actif : liste complète (pas de filtre) et droit d'édition.
+    reorder: bool,
 }
 
 #[derive(Deserialize)]
@@ -807,11 +734,12 @@ async fn group_list(pool: &MySqlPool) -> Result<Vec<(u64, String)>, sqlx::Error>
 }
 
 pub async fn apps_list(
-    PageAdmin(user): PageAdmin,
+    PageViewer(user): PageViewer,
     pool: Data<MySqlPool>,
     q: web::Query<AppsQuery>,
 ) -> PageResult {
     render(AppsPage {
+        reorder: q.group.is_none() && auth::level(&user.role) >= 2,
         shell: shell(&pool, &user, "apps").await?,
         all_active: q.group.is_none(),
         chips: group_list(&pool)
@@ -880,7 +808,7 @@ async fn app_window(
 }
 
 pub async fn app_detail(
-    PageAdmin(user): PageAdmin,
+    PageViewer(user): PageViewer,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> PageResult {
@@ -1030,6 +958,11 @@ struct GroupOpt {
 #[derive(Deserialize, Default)]
 pub struct AppForm {
     name: String,
+    #[serde(default)]
+    public_name: String,
+    #[serde(default)]
+    description: String,
+    public: Option<String>,
     url: String,
     group_id: String,
     expected_status: String,
@@ -1068,6 +1001,9 @@ impl AppForm {
                 ),
             },
             name: self.name.clone(),
+            public_name: Some(self.public_name.clone()),
+            description: Some(self.description.clone()),
+            public: self.public.is_some(),
             enabled: self.enabled.is_some(),
             url: self.url.clone(),
             expected_status: u16::try_from(expected)
@@ -1122,7 +1058,7 @@ pub struct NewAppQuery {
 }
 
 pub async fn app_new(
-    PageAdmin(user): PageAdmin,
+    PageEditor(user): PageEditor,
     pool: Data<MySqlPool>,
     q: web::Query<NewAppQuery>,
 ) -> PageResult {
@@ -1133,6 +1069,7 @@ pub async fn app_new(
         timeout_seconds: "10".into(),
         alert_after: "2".into(),
         auto_incident: "off".into(),
+        public: Some("on".into()),
         enabled: Some("on".into()),
         ..Default::default()
     };
@@ -1141,7 +1078,7 @@ pub async fn app_new(
 
 pub async fn app_create(
     req: HttpRequest,
-    PageAdmin(user): PageAdmin,
+    PageEditor(user): PageEditor,
     pool: Data<MySqlPool>,
     form: web::Form<AppForm>,
 ) -> PageResult {
@@ -1161,7 +1098,7 @@ pub async fn app_create(
 }
 
 pub async fn app_edit(
-    PageAdmin(user): PageAdmin,
+    PageEditor(user): PageEditor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> PageResult {
@@ -1169,6 +1106,9 @@ pub async fn app_edit(
     let a = apps::fetch_app(&pool, id).await?;
     let f = AppForm {
         name: a.name,
+        public_name: a.public_name.unwrap_or_default(),
+        description: a.description.unwrap_or_default(),
+        public: a.public.then(|| "on".into()),
         url: a.url,
         group_id: a.group_id.map(|g| g.to_string()).unwrap_or_default(),
         expected_status: a.expected_status.to_string(),
@@ -1183,7 +1123,7 @@ pub async fn app_edit(
 
 pub async fn app_update(
     req: HttpRequest,
-    PageAdmin(user): PageAdmin,
+    PageEditor(user): PageEditor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
     form: web::Form<AppForm>,
@@ -1207,7 +1147,7 @@ pub async fn app_update(
 
 pub async fn app_toggle(
     req: HttpRequest,
-    _: PageAdmin,
+    _: PageEditor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> PageResult {
@@ -1226,7 +1166,7 @@ pub async fn app_toggle(
 
 pub async fn app_delete(
     req: HttpRequest,
-    _: PageAdmin,
+    _: PageEditor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> PageResult {
@@ -1242,6 +1182,7 @@ struct GroupRow {
     id: u64,
     name: String,
     apps: i64,
+    collapsed: bool,
     created_at: DateTime<Utc>,
 }
 
@@ -1255,8 +1196,8 @@ struct GroupsPage {
 
 async fn groups_page(pool: &MySqlPool, user: &AuthUser, error: Option<String>) -> PageResult {
     let groups = sqlx::query_as(
-        "SELECT g.id, g.name, COUNT(a.id) AS apps, g.created_at
-         FROM app_groups g LEFT JOIN apps a ON a.group_id = g.id GROUP BY g.id ORDER BY g.name",
+        "SELECT g.id, g.name, COUNT(a.id) AS apps, g.collapsed, g.created_at
+         FROM app_groups g LEFT JOIN apps a ON a.group_id = g.id GROUP BY g.id ORDER BY g.sort_order, g.name",
     )
     .fetch_all(pool)
     .await?;
@@ -1275,7 +1216,7 @@ async fn groups_page(pool: &MySqlPool, user: &AuthUser, error: Option<String>) -
     Ok(res)
 }
 
-pub async fn groups(PageAdmin(user): PageAdmin, pool: Data<MySqlPool>) -> PageResult {
+pub async fn groups(PageViewer(user): PageViewer, pool: Data<MySqlPool>) -> PageResult {
     groups_page(&pool, &user, None).await
 }
 
@@ -1295,7 +1236,7 @@ fn group_result(r: Result<(), ApiError>) -> Result<Option<String>, PageError> {
 
 pub async fn group_create(
     req: HttpRequest,
-    PageAdmin(user): PageAdmin,
+    PageEditor(user): PageEditor,
     pool: Data<MySqlPool>,
     form: web::Form<NameForm>,
 ) -> PageResult {
@@ -1308,7 +1249,7 @@ pub async fn group_create(
 
 pub async fn group_rename(
     req: HttpRequest,
-    PageAdmin(user): PageAdmin,
+    PageEditor(user): PageEditor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
     form: web::Form<NameForm>,
@@ -1322,85 +1263,13 @@ pub async fn group_rename(
 
 pub async fn group_delete(
     req: HttpRequest,
-    _: PageAdmin,
+    _: PageEditor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> PageResult {
     same_origin(&req)?;
     apps::remove_group(&pool, id.into_inner()).await?;
     Ok(redirect("/admin/groups"))
-}
-
-// ---------- Admin : réglages ----------
-
-struct BgOpt {
-    key: &'static str,
-    label: &'static str,
-    selected: bool,
-}
-
-#[derive(Template)]
-#[template(path = "admin_settings.html")]
-struct SettingsPage {
-    shell: Shell,
-    s: Settings,
-    backgrounds: Vec<BgOpt>,
-    saved: bool,
-    error: Option<String>,
-}
-
-fn bg_opts(selected: &str) -> Vec<BgOpt> {
-    BACKGROUNDS
-        .iter()
-        .map(|(key, label)| BgOpt {
-            key,
-            label,
-            selected: *key == selected,
-        })
-        .collect()
-}
-
-pub async fn settings_page(
-    PageAdmin(user): PageAdmin,
-    pool: Data<MySqlPool>,
-    q: web::Query<SavedQuery>,
-) -> PageResult {
-    let s = settings::load(&pool).await?;
-    render(SettingsPage {
-        shell: shell(&pool, &user, "settings").await?,
-        backgrounds: bg_opts(&s.background),
-        s,
-        saved: q.saved.is_some(),
-        error: None,
-    })
-}
-
-pub async fn settings_save(
-    req: HttpRequest,
-    PageAdmin(user): PageAdmin,
-    pool: Data<MySqlPool>,
-    form: web::Form<Settings>,
-) -> PageResult {
-    same_origin(&req)?;
-    let form = form.into_inner();
-    match form.clone().validate() {
-        Ok(s) => {
-            settings::save(&pool, &s).await?;
-            Ok(redirect("/admin/settings?saved=1"))
-        }
-        Err(ApiError::BadRequest(msg)) => {
-            let mut res = render(SettingsPage {
-                shell: shell(&pool, &user, "settings").await?,
-                backgrounds: bg_opts(&form.background),
-                s: form,
-                saved: false,
-                error: Some(msg),
-            })?;
-            *res.status_mut() = StatusCode::BAD_REQUEST;
-            Ok(res)
-        }
-        Err(e) => Err(e.into()),
-    }
 }
 
 // ---------- Assets ----------

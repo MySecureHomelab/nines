@@ -1,0 +1,36 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Maintenance · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><a class="back small" href="/admin/maintenance">{% call ui::icon("back") %}{% endcall %}Maintenance</a><h1 class="title-row">{% if id.is_some() %}{{ f.title }} {% call ui::pill(state) %}{% endcall %}{% else %}Schedule maintenance{% endif %}</h1></div>
+  {% if let Some(mid) = id %}
+  <div class="actions">
+    {% if state == "in_progress" %}<form method="post" action="/admin/maintenance/{{ mid }}/end"><button class="btn" type="submit">End now</button></form>{% endif %}
+    <form method="post" action="/admin/maintenance/{{ mid }}/delete" data-confirm="Delete this maintenance window?"><button class="btn btn-danger" type="submit">{% call ui::icon("trash") %}{% endcall %}Delete</button></form>
+  </div>
+  {% endif %}
+</header>
+{% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+<form method="post" action="{% if let Some(mid) = id %}/admin/maintenance/{{ mid }}{% else %}/admin/maintenance/new{% endif %}" class="form-split">
+  <section class="panel form">
+    <label class="field"><span>Title</span><span class="input"><input name="title" value="{{ f.title }}" maxlength="200" placeholder="Database upgrade" required autofocus></span></label>
+    <div class="grid-2">
+      <label class="field"><span>Starts (UTC)</span><span class="input"><input type="datetime-local" name="starts_at" value="{{ f.starts }}" required></span></label>
+      <label class="field"><span>Ends (UTC)</span><span class="input"><input type="datetime-local" name="ends_at" value="{{ f.ends }}" required></span></label>
+    </div>
+    <label class="field"><span>Message <em class="faint">optional</em></span><textarea name="message" rows="4" maxlength="5000" placeholder="We are upgrading the database. The API may be slow for a few minutes.">{{ f.message }}</textarea></label>
+    <label class="check"><input type="checkbox" name="public"{% if f.public %} checked{% endif %}><span>Show on the status page</span></label>
+  </section>
+  <section class="panel form">
+    <header class="panel-head"><h2>Apps under maintenance</h2></header>
+    <fieldset class="picks"><legend class="sr-only">Apps</legend>
+      {% for a in apps %}<label class="pick"><input type="checkbox" name="apps" value="{{ a.id }}"{% if a.selected %} checked{% endif %}><span>{{ a.name }}</span><small class="faint">{{ a.hint }}</small></label>{% endfor %}
+    </fieldset>
+    <div class="form-foot">
+      <a class="btn btn-ghost" href="/admin/maintenance">Cancel</a>
+      <button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}{% if id.is_some() %}Save{% else %}Schedule{% endif %}</button>
+    </div>
+  </section>
+</form>
+{% endblock %}

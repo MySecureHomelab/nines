@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use sqlx::{MySql, MySqlPool, Transaction};
 
 use crate::apps::valid_name;
-use crate::auth::Admin;
+use crate::auth::{Admin, Viewer};
 use crate::error::{ApiError, ApiResult};
 use crate::notify::{self, Event, FieldType};
 use crate::settings;
@@ -18,6 +18,13 @@ struct ChannelRow {
     kind: String,
     enabled: bool,
     all_apps: bool,
+    events: String,
+    min_severity: String,
+    escalate_after_minutes: u32,
+    quiet_start: Option<chrono::NaiveTime>,
+    quiet_end: Option<chrono::NaiveTime>,
+    title_template: Option<String>,
+    body_template: Option<String>,
     config: String,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
@@ -29,6 +36,7 @@ pub struct Channel {
     pub kind: String,
     pub enabled: bool,
     pub all_apps: bool,
+    pub options: Options,
     pub config: Map<String, Value>,
     pub app_ids: Vec<u64>,
     pub group_ids: Vec<u64>,
@@ -52,6 +60,13 @@ impl Channel {
             "kind": self.kind,
             "enabled": self.enabled,
             "all_apps": self.all_apps,
+            "events": self.options.events,
+            "min_severity": self.options.min_severity,
+            "escalate_after_minutes": self.options.escalate_after_minutes,
+            "quiet_start": self.options.quiet_start,
+            "quiet_end": self.options.quiet_end,
+            "title_template": self.options.title_template,
+            "body_template": self.options.body_template,
             "app_ids": self.app_ids,
             "group_ids": self.group_ids,
             "config": config,
@@ -84,6 +99,20 @@ async fn hydrate(pool: &MySqlPool, r: ChannelRow) -> Result<Channel, sqlx::Error
         kind: r.kind,
         enabled: r.enabled,
         all_apps: r.all_apps,
+        options: Options {
+            events: r
+                .events
+                .split(',')
+                .filter(|e| !e.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            min_severity: r.min_severity,
+            escalate_after_minutes: r.escalate_after_minutes,
+            quiet_start: r.quiet_start.map(|t| t.format("%H:%M").to_string()),
+            quiet_end: r.quiet_end.map(|t| t.format("%H:%M").to_string()),
+            title_template: r.title_template,
+            body_template: r.body_template,
+        },
         config: notify::decrypt_config(&r.config),
         app_ids,
         group_ids,
@@ -94,7 +123,7 @@ async fn hydrate(pool: &MySqlPool, r: ChannelRow) -> Result<Channel, sqlx::Error
 
 pub async fn fetch(pool: &MySqlPool, id: u64) -> ApiResult<Channel> {
     let row: ChannelRow = sqlx::query_as(
-        "SELECT id, name, kind, enabled, all_apps, config, created_at, updated_at FROM notification_channels WHERE id = ?",
+        "SELECT id, name, kind, enabled, all_apps, CAST(events AS CHAR) AS events, CAST(min_severity AS CHAR) AS min_severity, escalate_after_minutes, quiet_start, quiet_end, title_template, body_template, config, created_at, updated_at FROM notification_channels WHERE id = ?",
     )
     .bind(id)
     .fetch_one(pool)
@@ -104,7 +133,7 @@ pub async fn fetch(pool: &MySqlPool, id: u64) -> ApiResult<Channel> {
 
 pub async fn list(pool: &MySqlPool) -> ApiResult<Vec<Channel>> {
     let rows: Vec<ChannelRow> = sqlx::query_as(
-        "SELECT id, name, kind, enabled, all_apps, config, created_at, updated_at FROM notification_channels ORDER BY name",
+        "SELECT id, name, kind, enabled, all_apps, CAST(events AS CHAR) AS events, CAST(min_severity AS CHAR) AS min_severity, escalate_after_minutes, quiet_start, quiet_end, title_template, body_template, config, created_at, updated_at FROM notification_channels ORDER BY name",
     )
     .fetch_all(pool)
     .await?;
@@ -129,10 +158,118 @@ pub struct ChannelInput {
     pub app_ids: Vec<u64>,
     #[serde(default)]
     pub group_ids: Vec<u64>,
+    #[serde(default, flatten)]
+    pub options: Options,
 }
 
 fn yes() -> bool {
     true
+}
+
+pub const EVENTS: &[&str] = &["down", "up", "reminder", "incident"];
+
+/// Filtres et personnalisation d'un canal.
+#[derive(Deserialize, Serialize, Clone)]
+pub struct Options {
+    #[serde(default = "all_events")]
+    pub events: Vec<String>,
+    #[serde(default = "low")]
+    pub min_severity: String,
+    #[serde(default)]
+    pub escalate_after_minutes: u32,
+    /// "HH:MM" UTC, ou vide.
+    #[serde(default)]
+    pub quiet_start: Option<String>,
+    #[serde(default)]
+    pub quiet_end: Option<String>,
+    #[serde(default)]
+    pub title_template: Option<String>,
+    #[serde(default)]
+    pub body_template: Option<String>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            events: all_events(),
+            min_severity: low(),
+            escalate_after_minutes: 0,
+            quiet_start: None,
+            quiet_end: None,
+            title_template: None,
+            body_template: None,
+        }
+    }
+}
+
+fn all_events() -> Vec<String> {
+    EVENTS.iter().map(|e| (*e).to_owned()).collect()
+}
+
+fn low() -> String {
+    "low".into()
+}
+
+fn parse_time(v: &Option<String>, field: &str) -> ApiResult<Option<chrono::NaiveTime>> {
+    match v.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(None),
+        Some(t) => chrono::NaiveTime::parse_from_str(t, "%H:%M")
+            .map(Some)
+            .map_err(|_| ApiError::BadRequest(format!("{field} must be HH:MM"))),
+    }
+}
+
+struct CleanOptions {
+    events: String,
+    min_severity: String,
+    escalate_after_minutes: u32,
+    quiet_start: Option<chrono::NaiveTime>,
+    quiet_end: Option<chrono::NaiveTime>,
+    title_template: Option<String>,
+    body_template: Option<String>,
+}
+
+fn clean(o: &Options) -> ApiResult<CleanOptions> {
+    if o.events.iter().any(|e| !EVENTS.contains(&e.as_str())) {
+        return Err(ApiError::BadRequest(
+            "events must be among down, up, reminder, incident".into(),
+        ));
+    }
+    if !crate::incidents::SEVERITIES.contains(&o.min_severity.as_str()) {
+        return Err(ApiError::BadRequest(
+            "min_severity must be low, medium, high or critical".into(),
+        ));
+    }
+    if o.escalate_after_minutes > 1440 {
+        return Err(ApiError::BadRequest(
+            "escalation must be at most 1440 minutes".into(),
+        ));
+    }
+    let (qs, qe) = (
+        parse_time(&o.quiet_start, "quiet_start")?,
+        parse_time(&o.quiet_end, "quiet_end")?,
+    );
+    if qs.is_some() != qe.is_some() {
+        return Err(ApiError::BadRequest(
+            "set both quiet hours bounds, or none".into(),
+        ));
+    }
+    let tpl = |v: &Option<String>, max: usize| -> ApiResult<Option<String>> {
+        match v.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            None => Ok(None),
+            Some(t) if t.chars().count() <= max => Ok(Some(t.to_owned())),
+            Some(_) => Err(ApiError::BadRequest("template is too long".into())),
+        }
+    };
+    Ok(CleanOptions {
+        events: o.events.join(","),
+        min_severity: o.min_severity.clone(),
+        escalate_after_minutes: o.escalate_after_minutes,
+        quiet_start: qs,
+        quiet_end: qe,
+        title_template: tpl(&o.title_template, 255)?,
+        body_template: tpl(&o.body_template, 4000)?,
+    })
 }
 
 /// Crée (id = None) ou met à jour un canal ; les secrets non ressaisis sont conservés.
@@ -155,26 +292,48 @@ pub async fn save(pool: &MySqlPool, id: Option<u64>, input: ChannelInput) -> Api
     let config = notify::validate_config(kind, &input.config, existing.as_ref())
         .map_err(ApiError::BadRequest)?;
     let blob = notify::encrypt_config(&config);
+    let o = clean(&input.options)?;
 
     let mut tx = pool.begin().await?;
     let id = match id {
         Some(id) => {
-            sqlx::query("UPDATE notification_channels SET name = ?, enabled = ?, all_apps = ?, config = ? WHERE id = ?")
+            sqlx::query(
+                "UPDATE notification_channels SET name = ?, enabled = ?, all_apps = ?, config = ?, events = ?, min_severity = ?,
+                 escalate_after_minutes = ?, quiet_start = ?, quiet_end = ?, title_template = ?, body_template = ? WHERE id = ?",
+            )
                 .bind(&name)
                 .bind(input.enabled)
                 .bind(input.all_apps)
                 .bind(&blob)
+                .bind(&o.events)
+                .bind(&o.min_severity)
+                .bind(o.escalate_after_minutes)
+                .bind(o.quiet_start)
+                .bind(o.quiet_end)
+                .bind(&o.title_template)
+                .bind(&o.body_template)
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
             id
         }
-        None => sqlx::query("INSERT INTO notification_channels (name, kind, enabled, all_apps, config) VALUES (?, ?, ?, ?, ?)")
+        None => sqlx::query(
+            "INSERT INTO notification_channels (name, kind, enabled, all_apps, config, events, min_severity,
+             escalate_after_minutes, quiet_start, quiet_end, title_template, body_template)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
             .bind(&name)
             .bind(kind.key)
             .bind(input.enabled)
             .bind(input.all_apps)
             .bind(&blob)
+        .bind(&o.events)
+        .bind(&o.min_severity)
+        .bind(o.escalate_after_minutes)
+        .bind(o.quiet_start)
+        .bind(o.quiet_end)
+        .bind(&o.title_template)
+        .bind(&o.body_template)
             .execute(&mut *tx)
             .await?
             .last_insert_id(),
@@ -226,13 +385,47 @@ pub async fn remove(pool: &MySqlPool, id: u64) -> ApiResult<()> {
     Ok(())
 }
 
+/// Canal routé, avec ses options de filtrage.
+#[derive(sqlx::FromRow)]
+pub struct Route {
+    pub id: u64,
+    pub events: String,
+    pub min_severity: String,
+    pub escalate_after_minutes: u32,
+    pub quiet_start: Option<chrono::NaiveTime>,
+    pub quiet_end: Option<chrono::NaiveTime>,
+}
+
+impl Route {
+    /// Fenêtre calme en UTC, qui peut passer minuit (22:00 → 07:00).
+    pub fn in_quiet_hours(&self, now: chrono::NaiveTime) -> bool {
+        match (self.quiet_start, self.quiet_end) {
+            (Some(s), Some(e)) if s <= e => now >= s && now < e,
+            (Some(s), Some(e)) => now >= s || now < e,
+            _ => false,
+        }
+    }
+
+    pub fn accepts_severity(&self, severity: &str) -> bool {
+        let rank = |s: &str| {
+            crate::incidents::SEVERITIES
+                .iter()
+                .position(|x| *x == s)
+                .unwrap_or(0)
+        };
+        rank(severity) >= rank(&self.min_severity)
+    }
+}
+
 /// Canaux actifs qui doivent être prévenus pour une app : tous, liés à l'app, ou liés à son groupe.
 pub async fn for_app(
     tx: &mut Transaction<'_, MySql>,
     app_id: u64,
-) -> Result<Vec<u64>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT c.id FROM notification_channels c
+) -> Result<Vec<Route>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT c.id, CAST(c.events AS CHAR) AS events, CAST(c.min_severity AS CHAR) AS min_severity,
+                c.escalate_after_minutes, c.quiet_start, c.quiet_end
+         FROM notification_channels c
          WHERE c.enabled AND (
              c.all_apps
              OR EXISTS (SELECT 1 FROM channel_apps ca WHERE ca.channel_id = c.id AND ca.app_id = ?)
@@ -242,6 +435,29 @@ pub async fn for_app(
     )
     .bind(app_id)
     .bind(app_id)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+/// Canaux pour un incident : ceux qui suivent au moins une app touchée, ou tous les canaux "all apps".
+pub async fn for_incident(
+    tx: &mut Transaction<'_, MySql>,
+    incident_id: u64,
+) -> Result<Vec<Route>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT c.id, CAST(c.events AS CHAR) AS events, CAST(c.min_severity AS CHAR) AS min_severity,
+                c.escalate_after_minutes, c.quiet_start, c.quiet_end
+         FROM notification_channels c
+         WHERE c.enabled AND (
+             c.all_apps
+             OR EXISTS (SELECT 1 FROM channel_apps ca JOIN incident_apps ia ON ia.app_id = ca.app_id
+                        WHERE ca.channel_id = c.id AND ia.incident_id = ?)
+             OR EXISTS (SELECT 1 FROM channel_groups cg JOIN apps a ON a.group_id = cg.group_id
+                        JOIN incident_apps ia ON ia.app_id = a.id WHERE cg.channel_id = c.id AND ia.incident_id = ?)
+         )",
+    )
+    .bind(incident_id)
+    .bind(incident_id)
     .fetch_all(&mut **tx)
     .await
 }
@@ -312,7 +528,7 @@ struct FieldJson {
     options: Vec<&'static str>,
 }
 
-pub async fn api_kinds(_: Admin) -> HttpResponse {
+pub async fn api_kinds(_: Viewer) -> HttpResponse {
     let kinds: Vec<Value> = notify::KINDS
         .iter()
         .map(|k| {
@@ -344,13 +560,13 @@ pub async fn api_kinds(_: Admin) -> HttpResponse {
     HttpResponse::Ok().json(kinds)
 }
 
-pub async fn api_list(_: Admin, pool: Data<MySqlPool>) -> ApiResult<HttpResponse> {
+pub async fn api_list(_: Viewer, pool: Data<MySqlPool>) -> ApiResult<HttpResponse> {
     let list: Vec<Value> = list(&pool).await?.iter().map(Channel::to_json).collect();
     Ok(HttpResponse::Ok().json(list))
 }
 
 pub async fn api_get(
-    _: Admin,
+    _: Viewer,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> ApiResult<HttpResponse> {

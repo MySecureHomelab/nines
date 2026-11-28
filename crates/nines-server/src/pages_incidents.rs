@@ -15,9 +15,9 @@ use crate::error::ApiError;
 use crate::incidents::{self, Incident, NewIncident, STATUSES};
 use crate::notify::human_duration;
 use crate::pages::{
-    PageAdmin, PageError, PageResult, Shell, Stat, human, iso, redirect, render, same_origin, shell,
+    PageEditor, PageError, PageResult, PageViewer, Shell, Stat, human, iso, redirect, render,
+    same_origin, shell,
 };
-use crate::settings::{self, Settings};
 
 // ---------- Vues partagées ----------
 
@@ -36,7 +36,10 @@ pub struct IncidentCard {
     pub last_message: String,
 }
 
-async fn cards(pool: &MySqlPool, list: Vec<Incident>) -> Result<Vec<IncidentCard>, sqlx::Error> {
+pub async fn cards(
+    pool: &MySqlPool,
+    list: Vec<Incident>,
+) -> Result<Vec<IncidentCard>, sqlx::Error> {
     let mut out = Vec::with_capacity(list.len());
     for i in list {
         let apps = incidents::affected(pool, i.id)
@@ -78,7 +81,7 @@ pub struct StepView {
     pub at_human: String,
 }
 
-fn step_views(steps: Vec<incidents::Step>) -> Vec<StepView> {
+pub fn step_views(steps: Vec<incidents::Step>) -> Vec<StepView> {
     steps
         .into_iter()
         .map(|s| StepView {
@@ -178,7 +181,7 @@ struct IncidentsPage {
     resolved: Vec<IncidentCard>,
 }
 
-pub async fn list(PageAdmin(user): PageAdmin, pool: Data<MySqlPool>) -> PageResult {
+pub async fn list(PageViewer(user): PageViewer, pool: Data<MySqlPool>) -> PageResult {
     let open = cards(
         &pool,
         incidents::list(&pool, "open", false, None, 200).await?,
@@ -254,7 +257,7 @@ pub struct NewQuery {
 }
 
 pub async fn new(
-    PageAdmin(user): PageAdmin,
+    PageEditor(user): PageEditor,
     pool: Data<MySqlPool>,
     q: web::Query<NewQuery>,
 ) -> PageResult {
@@ -275,7 +278,7 @@ pub async fn new(
 
 pub async fn create(
     req: HttpRequest,
-    PageAdmin(user): PageAdmin,
+    PageEditor(user): PageEditor,
     pool: Data<MySqlPool>,
     body: Bytes,
 ) -> PageResult {
@@ -368,7 +371,7 @@ async fn detail_page(
 }
 
 pub async fn detail(
-    PageAdmin(user): PageAdmin,
+    PageViewer(user): PageViewer,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> PageResult {
@@ -377,7 +380,7 @@ pub async fn detail(
 
 pub async fn post_step(
     req: HttpRequest,
-    PageAdmin(user): PageAdmin,
+    PageEditor(user): PageEditor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
     body: Bytes,
@@ -394,7 +397,7 @@ pub async fn post_step(
 
 pub async fn edit(
     req: HttpRequest,
-    PageAdmin(user): PageAdmin,
+    PageEditor(user): PageEditor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
     body: Bytes,
@@ -417,103 +420,13 @@ pub async fn edit(
 
 pub async fn delete(
     req: HttpRequest,
-    _: PageAdmin,
+    _: PageEditor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> PageResult {
     same_origin(&req)?;
     incidents::remove(&pool, id.into_inner()).await?;
     Ok(redirect("/admin/incidents"))
-}
-
-// ---------- Public ----------
-
-/// Incidents publics pour la status page : en cours, et résolus ces 7 derniers jours.
-pub async fn public_summary(
-    pool: &MySqlPool,
-) -> Result<(Vec<IncidentCard>, Vec<IncidentCard>), sqlx::Error> {
-    let open = incidents::list(pool, "open", true, None, 20)
-        .await
-        .map_err(api_to_sqlx)?;
-    let recent: Vec<Incident> = incidents::list(pool, "resolved", true, None, 20)
-        .await
-        .map_err(api_to_sqlx)?
-        .into_iter()
-        .filter(|i| {
-            i.resolved_at
-                .is_some_and(|r| Utc::now() - r < chrono::Duration::days(7))
-        })
-        .collect();
-    Ok((cards(pool, open).await?, cards(pool, recent).await?))
-}
-
-fn api_to_sqlx(e: ApiError) -> sqlx::Error {
-    sqlx::Error::Protocol(e.to_string())
-}
-
-#[derive(Template)]
-#[template(path = "public_incidents.html")]
-struct PublicHistory {
-    s: Settings,
-    incidents: Vec<IncidentCard>,
-    apps: Vec<(u64, String, bool)>,
-    filtered: bool,
-}
-
-#[derive(Deserialize)]
-pub struct HistoryQuery {
-    app: Option<u64>,
-}
-
-pub async fn public_history(pool: Data<MySqlPool>, q: web::Query<HistoryQuery>) -> PageResult {
-    let list = incidents::list(&pool, "all", true, q.app, 100).await?;
-    let apps: Vec<(u64, String)> =
-        sqlx::query_as("SELECT id, name FROM apps WHERE enabled ORDER BY name")
-            .fetch_all(pool.get_ref())
-            .await?;
-    render(PublicHistory {
-        s: settings::load(&pool).await?,
-        incidents: cards(&pool, list).await?,
-        apps: apps
-            .into_iter()
-            .map(|(id, name)| (id, name, q.app == Some(id)))
-            .collect(),
-        filtered: q.app.is_some(),
-    })
-}
-
-#[derive(Template)]
-#[template(path = "public_incident.html")]
-struct PublicIncident {
-    s: Settings,
-    i: IncidentCard,
-    steps: Vec<StepView>,
-    updated_iso: String,
-    updated_human: String,
-}
-
-pub async fn public_detail(pool: Data<MySqlPool>, id: web::Path<u64>) -> PageResult {
-    let incident = incidents::fetch(&pool, id.into_inner()).await?;
-    if !incident.public {
-        return Err(ApiError::NotFound.into());
-    }
-    let id = incident.id;
-    let steps = incidents::steps(&pool, id).await?;
-    let updated = steps.first().map_or(incident.started_at, |s| s.created_at);
-    render(PublicIncident {
-        s: settings::load(&pool).await?,
-        i: cards(&pool, vec![incident]).await?.remove(0),
-        // Le public ne voit pas qui a écrit : seulement le contenu.
-        steps: step_views(steps)
-            .into_iter()
-            .map(|mut s| {
-                s.author.clear();
-                s
-            })
-            .collect(),
-        updated_iso: iso(updated),
-        updated_human: human(updated),
-    })
 }
 
 #[cfg(test)]

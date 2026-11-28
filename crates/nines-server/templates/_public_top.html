@@ -1,4 +1,7 @@
 <nav class="topbar wrap">
-  <a class="brand" href="/">{% include "logo.svg" %}<span>{{ s.instance_name }}</span></a>
-  <div class="topnav small"><a href="/">Status</a><a href="/incidents">History</a></div>
+  <a class="brand" href="{{ c.home() }}">{% if c.has_logo %}<img class="page-logo" src="/page-assets/{{ c.id }}/logo" alt="">{% else %}{% include "logo.svg" %}{% endif %}<span>{{ c.title }}</span></a>
+  <div class="topnav small">
+    {% for l in c.header %}<a href="{{ l.url }}" rel="noopener">{{ l.label }}</a>{% endfor %}
+    <a href="{{ c.home() }}">{{ c.t("status") }}</a><a href="{{ c.base }}/incidents">{{ c.t("history") }}</a>
+  </div>
 </nav>

@@ -1,0 +1,45 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Users · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head"><div><span class="label">Instance</span><h1>Users</h1></div></header>
+{% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+{% if let Some((email, password)) = created %}
+<div class="notice token-once" role="status"><p>{{ email }} can sign in with this temporary password. Share it privately, it will not be shown again.</p><code class="mono">{{ password }}</code></div>
+{% endif %}
+<form class="panel inline-form" method="post" action="/admin/users">
+  <label class="field grow"><span>Email</span><span class="input">{% call ui::icon("mail") %}{% endcall %}<input type="email" name="email" maxlength="255" placeholder="teammate@company.com" required></span></label>
+  <label class="field"><span>Role</span><span class="input"><select name="role"><option value="viewer">Viewer</option><option value="editor">Editor</option><option value="admin">Admin</option><option value="member">Member</option></select></span></label>
+  <button class="btn btn-primary" type="submit">{% call ui::icon("plus") %}{% endcall %}Add user</button>
+</form>
+<section class="panel">
+  <header class="panel-head"><h2>{{ users.len() }} users</h2><span class="label">Viewer: read only · Editor: apps, incidents, maintenance · Admin: everything</span></header>
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Email</th><th>Role</th><th class="hide-sm">Security</th><th class="hide-sm">Created</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        {% for u in users %}
+        <tr>
+          <td><strong class="weight-500">{{ u.email }}</strong>{% if u.id == me %} <span class="tag">you</span>{% endif %}</td>
+          <td>
+            <form class="rename" method="post" action="/admin/users/{{ u.id }}/role">
+              <label class="sr-only" for="r{{ u.id }}">Role of {{ u.email }}</label>
+              <span class="input input-sm"><select id="r{{ u.id }}" name="role">{% for r in ["admin", "editor", "viewer", "member"] %}<option value="{{ r }}"{% if u.role == r.to_string() %} selected{% endif %}>{{ r }}</option>{% endfor %}</select></span>
+              <button class="btn btn-sm" type="submit">Save</button>
+            </form>
+          </td>
+          <td class="hide-sm small">{% if u.totp_enabled %}<span class="tag">2FA</span>{% endif %}{% if u.sso %} <span class="tag">SSO</span>{% endif %}{% if !u.totp_enabled && !u.sso %}<span class="faint">password</span>{% endif %}</td>
+          <td class="hide-sm mono faint small">{{ u.created_at.format("%Y-%m-%d") }}</td>
+          <td class="right">
+            <div class="actions actions-end">
+              {% if u.totp_enabled %}<form method="post" action="/admin/users/{{ u.id }}/reset-2fa" data-confirm="Turn off 2FA for {{ u.email }}?"><button class="btn btn-sm" type="submit">Reset 2FA</button></form>{% endif %}
+              {% if u.id != me %}<form method="post" action="/admin/users/{{ u.id }}/delete" data-confirm="Delete {{ u.email }}? Their sessions and tokens stop working."><button class="btn-icon danger" type="submit" title="Delete" aria-label="Delete {{ u.email }}">{% call ui::icon("trash") %}{% endcall %}</button></form>{% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,46 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}On-call · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><span class="label">Alerting</span><h1>On-call schedules</h1><p class="muted small">Members take turns every N days. Who is on call is added to every notification.</p></div>
+</header>
+{% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+<div class="oncall-grid">
+  {% for card in schedules %}{% let v = card.view %}
+  <form class="panel form" method="post" action="/admin/oncall/{{ v.schedule.id }}">
+    <header class="panel-head"><h2>{{ v.schedule.name }}</h2>{% if let Some(who) = v.on_call %}<span class="pill pill-up"><i></i>{{ who }}</span>{% else %}<span class="pill"><i></i>Nobody</span>{% endif %}</header>
+    {% if let Some(n) = v.next %}<p class="muted small">Next: {{ n }}</p>{% endif %}
+    <label class="field"><span>Name</span><span class="input"><input name="name" value="{{ v.schedule.name }}" maxlength="128" required{% if !shell.can_edit %} disabled{% endif %}></span></label>
+    <div class="grid-2">
+      <label class="field"><span>Rotation (days)</span><span class="input"><input type="number" name="rotation_days" value="{{ v.schedule.rotation_days }}" min="1" max="90" required{% if !shell.can_edit %} disabled{% endif %}></span></label>
+      <label class="field"><span>Starts on</span><span class="input"><input type="date" name="starts_on" value="{{ v.schedule.starts_on }}" required{% if !shell.can_edit %} disabled{% endif %}></span></label>
+    </div>
+    <fieldset class="picks"><legend class="label">Members, in order</legend>
+      {% for m in v.members %}<label class="pick"><input type="checkbox" name="members" value="{{ m.0 }}" checked{% if !shell.can_edit %} disabled{% endif %}><span>{{ m.1 }}</span><small class="faint">#{{ loop.index }}</small></label>{% endfor %}
+      {% for u in card.others %}<label class="pick"><input type="checkbox" name="members" value="{{ u.0 }}"{% if !shell.can_edit %} disabled{% endif %}><span>{{ u.1 }}</span><small class="faint">add</small></label>{% endfor %}
+    </fieldset>
+    {% if shell.can_edit %}
+    <div class="form-foot">
+      <button class="btn btn-danger" type="submit" formaction="/admin/oncall/{{ v.schedule.id }}/delete" data-confirm-click="Delete this schedule?">Delete</button>
+      <button class="btn btn-primary" type="submit">Save</button>
+    </div>
+    {% endif %}
+  </form>
+  {% endfor %}
+  {% if shell.can_edit %}
+  <form class="panel form" method="post" action="/admin/oncall">
+    <header class="panel-head"><h2>New schedule</h2></header>
+    <label class="field"><span>Name</span><span class="input"><input name="name" maxlength="128" placeholder="Primary" required></span></label>
+    <div class="grid-2">
+      <label class="field"><span>Rotation (days)</span><span class="input"><input type="number" name="rotation_days" value="7" min="1" max="90" required></span></label>
+      <label class="field"><span>Starts on</span><span class="input"><input type="date" name="starts_on" required></span></label>
+    </div>
+    <fieldset class="picks"><legend class="label">Members, in the order you tick them</legend>
+      {% for u in users %}<label class="pick"><input type="checkbox" name="members" value="{{ u.0 }}"><span>{{ u.1 }}</span></label>{% endfor %}
+    </fieldset>
+    <div class="form-foot"><button class="btn btn-primary" type="submit">{% call ui::icon("plus") %}{% endcall %}Create</button></div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

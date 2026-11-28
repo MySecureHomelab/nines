@@ -641,8 +641,9 @@ pub fn decrypt_config(blob: &str) -> Map<String, Value> {
 
 // ---------- Événement ----------
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Event {
+    /// down, up, reminder, incident ou test.
     pub event: String,
     pub instance: String,
     pub app_id: Option<u64>,
@@ -656,6 +657,24 @@ pub struct Event {
     pub http_status: Option<u16>,
     pub latency_ms: Option<u32>,
     pub link: Option<String>,
+    #[serde(default)]
+    pub incident_id: Option<u64>,
+    #[serde(default)]
+    pub incident_title: Option<String>,
+    #[serde(default)]
+    pub incident_status: Option<String>,
+    #[serde(default)]
+    pub severity: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+    /// Personnes d'astreinte au moment de l'événement.
+    #[serde(default)]
+    pub on_call: Option<String>,
+    /// Titre et corps rendus depuis le template du canal (appliqués à l'envoi).
+    #[serde(skip)]
+    pub custom_title: Option<String>,
+    #[serde(skip)]
+    pub custom_body: Option<String>,
 }
 
 pub fn human_duration(secs: i64) -> String {
@@ -673,22 +692,26 @@ impl Event {
         Self {
             event: "test".into(),
             instance: instance.into(),
-            app_id: None,
             app_name: format!("{kind_label} channel"),
-            app_url: String::new(),
-            group: None,
-            alert_id: None,
             started_at: Some(Utc::now()),
-            resolved_at: None,
-            cause: None,
-            http_status: None,
-            latency_ms: None,
             link,
+            ..Default::default()
+        }
+    }
+
+    /// "problem" (panne, rappel, incident en cours), "recovery" (retour, incident résolu) ou "test".
+    pub fn phase(&self) -> &'static str {
+        match self.event.as_str() {
+            "down" | "reminder" => "problem",
+            "up" => "recovery",
+            "incident" if self.incident_status.as_deref() == Some("resolved") => "recovery",
+            "incident" => "problem",
+            _ => "test",
         }
     }
 
     fn is_down(&self) -> bool {
-        self.event == "down"
+        self.phase() == "problem"
     }
 
     fn duration(&self) -> Option<i64> {
@@ -697,34 +720,53 @@ impl Event {
 
     /// Clé stable entre l'ouverture et la résolution (PagerDuty, Opsgenie, OnCall, incident.io).
     fn dedup_key(&self) -> String {
-        match self.alert_id {
-            Some(id) => format!("nines-alert-{id}"),
-            None => format!(
+        match (self.alert_id, self.incident_id) {
+            (Some(id), _) => format!("nines-alert-{id}"),
+            (None, Some(id)) => format!("nines-incident-{id}"),
+            _ => format!(
                 "nines-test-{}",
                 self.started_at.map_or(0, |t| t.timestamp())
             ),
         }
     }
 
-    pub fn title(&self) -> String {
+    fn default_title(&self) -> String {
+        let incident = self.incident_title.clone().unwrap_or_default();
         match self.event.as_str() {
             "down" => format!("🔴 {} is down", self.app_name),
             "up" => format!("🟢 {} is back up", self.app_name),
+            "reminder" => format!("⏰ {} is still down", self.app_name),
+            "incident" if self.phase() == "recovery" => format!("✅ Resolved: {incident}"),
+            "incident" => {
+                let icon = match self.severity.as_deref() {
+                    Some("critical") => "🔴",
+                    Some("high") => "🟠",
+                    Some("medium") => "🟡",
+                    _ => "🔵",
+                };
+                format!("{icon} Incident: {incident}")
+            }
             _ => format!("🔔 Test notification from {}", self.instance),
         }
     }
 
-    /// Lignes de détail, sans mise en forme.
-    pub fn lines(&self) -> Vec<String> {
+    fn default_lines(&self) -> Vec<String> {
         let mut l = Vec::new();
         match self.event.as_str() {
             "down" => {
-                if let Some(c) = &self.cause {
-                    l.push(c.clone());
-                }
+                l.extend(self.cause.clone());
                 if let Some(t) = self.started_at {
                     l.push(format!("Since {}", t.format("%Y-%m-%d %H:%M:%S UTC")));
                 }
+            }
+            "reminder" => {
+                if let Some(t) = self.started_at {
+                    l.push(format!(
+                        "Down for {}, not acknowledged",
+                        human_duration((Utc::now() - t).num_seconds())
+                    ));
+                }
+                l.extend(self.cause.clone());
             }
             "up" => {
                 if let Some(d) = self.duration() {
@@ -734,15 +776,43 @@ impl Event {
                     l.push(format!("HTTP {code} in {ms} ms"));
                 }
             }
+            "incident" => {
+                l.push(format!(
+                    "Severity: {} · Status: {}",
+                    self.severity.as_deref().unwrap_or("-"),
+                    self.incident_status.as_deref().unwrap_or("-")
+                ));
+                l.extend(self.message.clone());
+                if !self.app_name.is_empty() {
+                    l.push(format!("Affected: {}", self.app_name));
+                }
+            }
             _ => l.push(format!(
                 "If you can read this, your {} works.",
                 self.app_name
             )),
         }
-        if !self.app_url.is_empty() {
+        if !self.app_url.is_empty() && self.event != "incident" {
             l.push(self.app_url.clone());
         }
+        if let Some(oc) = &self.on_call {
+            l.push(format!("On call: {oc}"));
+        }
         l
+    }
+
+    pub fn title(&self) -> String {
+        self.custom_title
+            .clone()
+            .unwrap_or_else(|| self.default_title())
+    }
+
+    /// Lignes de détail, sans mise en forme.
+    pub fn lines(&self) -> Vec<String> {
+        match &self.custom_body {
+            Some(b) => b.lines().map(str::to_owned).collect(),
+            None => self.default_lines(),
+        }
     }
 
     pub fn text(&self) -> String {
@@ -754,10 +824,51 @@ impl Event {
         s
     }
 
+    /// Remplace les variables `{{app}}`, `{{event}}`, `{{cause}}`, `{{duration}}`, `{{link}}`, `{{instance}}`,
+    /// `{{title}}`, `{{severity}}`, `{{status}}`, `{{message}}`, `{{on_call}}` dans un template de canal.
+    pub fn render_template(&self, tpl: &str) -> String {
+        let duration = self
+            .started_at
+            .map(|s| human_duration((self.resolved_at.unwrap_or_else(Utc::now) - s).num_seconds()))
+            .unwrap_or_default();
+        let app = if self.event == "incident" {
+            self.incident_title.clone().unwrap_or_default()
+        } else {
+            self.app_name.clone()
+        };
+        [
+            ("{{app}}", app),
+            ("{{event}}", self.event.clone()),
+            ("{{cause}}", self.cause.clone().unwrap_or_default()),
+            ("{{duration}}", duration),
+            ("{{link}}", self.link.clone().unwrap_or_default()),
+            ("{{instance}}", self.instance.clone()),
+            ("{{title}}", self.default_title()),
+            ("{{severity}}", self.severity.clone().unwrap_or_default()),
+            (
+                "{{status}}",
+                self.incident_status.clone().unwrap_or_default(),
+            ),
+            ("{{message}}", self.message.clone().unwrap_or_default()),
+            ("{{on_call}}", self.on_call.clone().unwrap_or_default()),
+        ]
+        .iter()
+        .fold(tpl.to_owned(), |acc, (k, v)| acc.replace(k, v))
+    }
+
+    pub fn apply_templates(&mut self, title: Option<&str>, body: Option<&str>) {
+        self.custom_title = title
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| self.render_template(t));
+        self.custom_body = body
+            .filter(|b| !b.trim().is_empty())
+            .map(|b| self.render_template(b));
+    }
+
     fn color(&self) -> (&'static str, u32) {
-        match self.event.as_str() {
-            "down" => ("#f2555a", 0xf2555a),
-            "up" => ("#3ecf8e", 0x3ecf8e),
+        match self.phase() {
+            "problem" => ("#f2555a", 0xf2555a),
+            "recovery" => ("#3ecf8e", 0x3ecf8e),
             _ => ("#5b9bff", 0x5b9bff),
         }
     }
@@ -765,6 +876,7 @@ impl Event {
     fn webhook_body(&self) -> Value {
         json!({
             "event": self.event,
+            "phase": self.phase(),
             "instance": self.instance,
             "title": self.title(),
             "message": self.lines().join("\n"),
@@ -776,7 +888,16 @@ impl Event {
                 "duration_seconds": self.duration(),
                 "cause": self.cause,
             })),
+            "incident": self.incident_id.map(|id| json!({
+                "id": id,
+                "title": self.incident_title,
+                "severity": self.severity,
+                "status": self.incident_status,
+                "message": self.message,
+                "affected": self.app_name,
+            })),
             "check": { "http_status": self.http_status, "latency_ms": self.latency_ms },
+            "on_call": self.on_call,
             "link": self.link,
             "timestamp": Utc::now(),
         })
@@ -862,9 +983,9 @@ pub async fn send(
             .await
         }
         "teams" => {
-            let color = match ev.event.as_str() {
-                "down" => "Attention",
-                "up" => "Good",
+            let color = match ev.phase() {
+                "problem" => "Attention",
+                "recovery" => "Good",
                 _ => "Accent",
             };
             let mut card = json!({
@@ -968,9 +1089,9 @@ pub async fn send(
                 "links": ev.link.as_ref().map(|l| json!([{ "href": l, "text": "Open in nines" }])).unwrap_or(json!([])),
             });
             let resolve = json!({ "routing_key": key, "event_action": "resolve", "dedup_key": ev.dedup_key() });
-            match ev.event.as_str() {
-                "down" => post_json(client, URL, &trigger).await,
-                "up" => post_json(client, URL, &resolve).await,
+            match ev.phase() {
+                "problem" => post_json(client, URL, &trigger).await,
+                "recovery" => post_json(client, URL, &resolve).await,
                 _ => {
                     post_json(client, URL, &trigger).await?;
                     post_json(client, URL, &resolve).await
@@ -1004,8 +1125,8 @@ pub async fn send(
                     .json(&json!({ "source": "nines", "note": body }))
                     .send()
             };
-            match ev.event.as_str() {
-                "down" => {
+            match ev.phase() {
+                "problem" => {
                     check(
                         client
                             .post(format!("{base}/v2/alerts"))
@@ -1016,7 +1137,7 @@ pub async fn send(
                     )
                     .await
                 }
-                "up" => check(close().await).await,
+                "recovery" => check(close().await).await,
                 _ => {
                     check(
                         client
@@ -1061,9 +1182,9 @@ pub async fn send(
             .await
         }
         "ntfy" => {
-            let tags = match ev.event.as_str() {
-                "down" => "rotating_light",
-                "up" => "white_check_mark",
+            let tags = match ev.phase() {
+                "problem" => "rotating_light",
+                "recovery" => "white_check_mark",
                 _ => "bell",
             };
             let mut payload = json!({
@@ -1160,9 +1281,9 @@ pub async fn send(
             check(req.body(body).send().await).await
         }
         "apprise" => {
-            let kind = match ev.event.as_str() {
-                "down" => "failure",
-                "up" => "success",
+            let kind = match ev.phase() {
+                "problem" => "failure",
+                "recovery" => "success",
                 _ => "info",
             };
             let mut payload = json!({ "title": title, "body": body, "type": kind });
@@ -1258,17 +1379,27 @@ struct Due {
     kind: String,
     config: String,
     enabled: bool,
+    title_template: Option<String>,
+    body_template: Option<String>,
 }
 
-// ponytail: un seul worker par process ; pour plusieurs instances, SELECT … FOR UPDATE SKIP LOCKED.
+// Plusieurs instances possibles : une livraison est prise par un UPDATE conditionnel (bail de 5 min).
 pub fn spawn_worker(pool: MySqlPool) {
     let client = http_client();
     rt::spawn(async move {
         let mut tick = rt::time::interval(Duration::from_secs(2));
+        let mut n: u64 = 0;
         loop {
             tick.tick().await;
+            n += 1;
+            // Toutes les 30 s : escalades et rappels des alertes non acquittées.
+            if n.is_multiple_of(15)
+                && let Err(e) = crate::alerts::escalate_and_remind(&pool).await
+            {
+                error!("escalation/reminders failed: {e}");
+            }
             let due: Vec<Due> = match sqlx::query_as(
-                "SELECT d.id, d.attempts, d.payload, c.kind, c.config, c.enabled
+                "SELECT d.id, d.attempts, d.payload, c.kind, c.config, c.enabled, c.title_template, c.body_template
                  FROM notification_deliveries d JOIN notification_channels c ON c.id = d.channel_id
                  WHERE d.status = 'pending' AND d.next_attempt_at <= NOW(3) ORDER BY d.id LIMIT 20",
             )
@@ -1285,7 +1416,7 @@ pub fn spawn_worker(pool: MySqlPool) {
                 // Bail de 5 min : la même livraison n'est pas reprise pendant l'envoi.
                 let claimed = sqlx::query(
                     "UPDATE notification_deliveries SET next_attempt_at = NOW(3) + INTERVAL 5 MINUTE
-                     WHERE id = ? AND status = 'pending'",
+                     WHERE id = ? AND status = 'pending' AND next_attempt_at <= NOW(3)",
                 )
                 .bind(d.id)
                 .execute(&pool)
@@ -1300,7 +1431,13 @@ pub fn spawn_worker(pool: MySqlPool) {
                         Err("channel disabled".to_owned())
                     } else {
                         match serde_json::from_str::<Event>(&d.payload) {
-                            Ok(ev) => send(&client, &d.kind, &decrypt_config(&d.config), &ev).await,
+                            Ok(mut ev) => {
+                                ev.apply_templates(
+                                    d.title_template.as_deref(),
+                                    d.body_template.as_deref(),
+                                );
+                                send(&client, &d.kind, &decrypt_config(&d.config), &ev).await
+                            }
                             Err(e) => Err(format!("invalid payload: {e}")),
                         }
                     };

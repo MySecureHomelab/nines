@@ -1,24 +1,23 @@
 {% extends "base.html" %}
-{% import "ui.html" as ui %}
-{% block title %}{{ i.title }} · {{ s.instance_name }}{% endblock %}
-{% block head %}{% if !i.resolved %}<meta http-equiv="refresh" content="60">{% endif %}{% endblock %}
+{% block title %}{{ i.title }} · {{ c.title }}{% endblock %}
+{% block head %}{% if !i.resolved %}<meta http-equiv="refresh" content="60">{% endif %}{% include "_public_head.html" %}{% endblock %}
 {% block body_class %}public plain{% endblock %}
 {% block body %}
 {% include "_public_top.html" %}
 <main class="wrap public-page">
-  <a class="back small" href="/">{% call ui::icon("back") %}{% endcall %}Back</a>
-  <p class="mono faint small">Last updated <time datetime="{{ updated_iso }}" data-rel>{{ updated_human }}</time></p>
+  <a class="back small" href="{{ c.home() }}">← {{ c.t("back") }}</a>
+  <p class="mono faint small">{{ c.t("last_updated") }} <time datetime="{{ updated_iso }}" data-rel>{{ updated_human }}</time></p>
   <h1 class="pub-inc-title">{{ i.title }}</h1>
-  <p class="pub-inc-meta small">{% call ui::sev(i.severity) %}{% endcall %} {% call ui::stage_badge(i.status) %}{% endcall %} <span class="muted">Started {{ i.started_human }}{% if i.resolved %} · lasted {{ i.duration }}{% endif %}</span></p>
+  <p class="pub-inc-meta small"><span class="sev sev-{{ i.severity }}"><i></i>{{ c.t(i.severity) }}</span> <span class="stage stage-{{ i.status }}">{{ c.t(i.status) }}</span> <span class="muted">{{ c.t("started") }} <time datetime="{{ i.started_iso }}"{% if !c.utc %} data-local{% endif %}>{{ i.started_human }}</time>{% if i.resolved %} · {{ c.t("lasted") }} {{ i.duration }}{% endif %}</span></p>
   <div class="pub-inc">
     <section>
-      <h2>Timeline</h2>
+      <h2>{{ c.t("timeline") }}</h2>
       <ol class="steps">
         {% for s in steps %}
         <li class="stage-{{ s.status }}">
           <span class="step-dot" aria-hidden="true"></span>
           <div class="min0">
-            <p class="step-head"><strong>{% call ui::stage(s.status) %}{% endcall %}</strong><span class="mono faint small"><time datetime="{{ s.at_iso }}" data-rel>{{ s.at_human }}</time> · {{ s.at_human }}</span></p>
+            <p class="step-head"><strong>{{ c.t(s.status) }}</strong><span class="mono faint small"><time datetime="{{ s.at_iso }}" data-rel>{{ s.at_human }}</time> · <time datetime="{{ s.at_iso }}"{% if !c.utc %} data-local{% endif %}>{{ s.at_human }}</time></span></p>
             <p class="step-msg">{{ s.message }}</p>
           </div>
         </li>
@@ -26,11 +25,11 @@
       </ol>
     </section>
     <aside class="panel">
-      <header class="panel-head"><h2>Affected services</h2><span class="label">{{ i.apps.len() }} total</span></header>
-      {% if i.apps.is_empty() %}<p class="faint small">Not specified.</p>{% endif %}
+      <header class="panel-head"><h2>{{ c.t("affected_services") }}</h2><span class="label">{{ i.apps.len() }} {{ c.t("total") }}</span></header>
+      {% if i.apps.is_empty() %}<p class="faint small">{{ c.t("not_specified") }}</p>{% endif %}
       <ul class="tag-grid">{% for a in i.apps %}<li>{{ a }}</li>{% endfor %}</ul>
     </aside>
   </div>
 </main>
-<footer class="wrap footer mono small faint"><span>Powered by nines</span><a href="/login">Sign in</a></footer>
+{% include "_public_foot.html" %}
 {% endblock %}

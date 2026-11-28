@@ -1,0 +1,36 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Audit log · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><span class="label">Instance</span><h1>Audit log</h1></div>
+  <form method="get" action="/admin/audit" class="inline-form">
+    <span class="input search">{% call ui::icon("search") %}{% endcall %}<input type="search" name="actor" value="{{ actor }}" placeholder="Filter by email" aria-label="Filter by email"></span>
+  </form>
+</header>
+<section class="panel">
+  <header class="panel-head"><h2>Every change, sign-in and failed attempt</h2><span class="label">Kept 365 days</span></header>
+  {% if rows.is_empty() %}
+  <p class="empty">Nothing recorded yet.</p>
+  {% else %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>When</th><th>Who</th><th>Action</th><th class="hide-sm">Path</th><th>Result</th><th class="hide-sm">IP</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="mono faint small"><time datetime="{{ r.at_iso }}" data-rel>{{ r.at_human }}</time></td>
+          <td class="small"><a class="link" href="/admin/audit?actor={{ r.actor }}">{{ r.actor }}</a></td>
+          <td>{{ r.action }}</td>
+          <td class="hide-sm cell-wide"><span class="mono faint small ellipsis">{{ r.target }}</span></td>
+          <td><span class="pill pill-{% if r.ok %}up{% else %}down{% endif %}"><i></i>{{ r.status }}</span></td>
+          <td class="hide-sm mono faint small">{{ r.ip }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% if let Some(n) = next %}<a class="btn align-start" href="/admin/audit?before={{ n }}{% if !actor.is_empty() %}&actor={{ actor }}{% endif %}">Older entries →</a>{% endif %}
+{% endblock %}

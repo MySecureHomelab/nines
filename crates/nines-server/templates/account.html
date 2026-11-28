@@ -5,17 +5,19 @@
 <header class="page-head">
   <div><span class="label">You</span><h1>Account</h1></div>
 </header>
-<section class="panel">
+{% if let Some(e) = error %}<p class="alert narrow" role="alert">{{ e }}</p>{% endif %}
+{% if let Some(n) = notice %}<p class="notice narrow" role="status">{{ n }}</p>{% endif %}
+
+<section class="panel narrow">
   <header class="panel-head"><h2>Profile</h2></header>
   <dl class="kv">
     <div><dt class="label">Email</dt><dd class="mono">{{ shell.email }}</dd></div>
     <div><dt class="label">Role</dt><dd><span class="tag">{{ role }}</span></dd></div>
   </dl>
 </section>
-<form class="panel form" method="post" action="/account/password">
+
+<form class="panel form narrow" method="post" action="/account/password">
   <header class="panel-head"><h2>Change password</h2></header>
-  {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
-  {% if saved %}<p class="notice" role="status">Password changed. Your other sessions were signed out.</p>{% endif %}
   <label class="field"><span>Current password</span><span class="input">{% call ui::icon("lock") %}{% endcall %}<input type="password" name="current_password" autocomplete="current-password" required></span></label>
   <div class="grid-2">
     <label class="field"><span>New password</span><span class="input">{% call ui::icon("lock") %}{% endcall %}<input type="password" name="new_password" autocomplete="new-password" minlength="12" maxlength="256" required></span></label>
@@ -23,4 +25,65 @@
   </div>
   <div class="form-foot"><button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}Update password</button></div>
 </form>
+
+<section class="panel narrow">
+  <header class="panel-head"><h2>Two-factor authentication</h2>{% if totp_enabled %}{% call ui::pill("up") %}{% endcall %}{% endif %}</header>
+  {% if let Some(secret) = enroll_secret %}
+  <div class="totp-setup">
+    <div class="qr">{{ enroll_qr|safe }}</div>
+    <div class="form">
+      <p class="muted small">Scan the code with an authenticator app (1Password, Google Authenticator, Aegis…), or enter the key by hand.</p>
+      <p class="mono small secret">{{ secret }}</p>
+      <form method="post" action="/account/2fa/confirm" class="inline-form">
+        <label class="field grow"><span>Code from the app</span><span class="input"><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" required autofocus></span></label>
+        <button class="btn btn-primary" type="submit">Turn on</button>
+      </form>
+    </div>
+  </div>
+  {% else if totp_enabled %}
+  <form method="post" action="/account/2fa/disable" class="inline-form">
+    <label class="field grow"><span>Current code, to turn it off</span><span class="input"><input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></span></label>
+    <button class="btn btn-danger" type="submit">Turn off</button>
+  </form>
+  {% else %}
+  <div class="row-between">
+    <p class="muted small">Ask for a code from an authenticator app at each sign-in.</p>
+    <form method="post" action="/account/2fa/start"><button class="btn" type="submit">{% call ui::icon("shield") %}{% endcall %}Set up</button></form>
+  </div>
+  {% endif %}
+</section>
+
+{% if shell.role != "member" %}
+<section class="panel">
+  <header class="panel-head"><h2>API tokens</h2><span class="label">Use with Authorization: Bearer &lt;token&gt;</span></header>
+  {% if let Some(t) = new_token %}
+  <div class="notice token-once" role="status"><p>Copy this token now, it will not be shown again.</p><code class="mono">{{ t }}</code></div>
+  {% endif %}
+  <form method="post" action="/account/tokens" class="inline-form token-form">
+    <label class="field grow"><span>Name</span><span class="input"><input name="name" maxlength="128" placeholder="CI, CLI on laptop…" required></span></label>
+    <label class="field"><span>Scope</span><span class="input"><select name="scope"><option value="read">Read only</option>{% if can_write_tokens %}<option value="write">Read and write</option>{% endif %}</select></span></label>
+    <label class="field"><span>Expires</span><span class="input"><select name="days"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="365">1 year</option><option value="0">Never</option></select></span></label>
+    <button class="btn btn-primary" type="submit">{% call ui::icon("plus") %}{% endcall %}Create</button>
+  </form>
+  {% if !tokens.is_empty() %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Name</th><th>Token</th><th>Scope</th><th>Expires</th><th class="hide-sm">Last used</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        {% for t in tokens %}
+        <tr>
+          <td>{{ t.name }}</td>
+          <td class="mono small">{{ t.prefix }}…</td>
+          <td><span class="tag">{{ t.scope }}</span></td>
+          <td class="mono small">{{ t.expires }}</td>
+          <td class="hide-sm mono faint small">{{ t.last_used }}</td>
+          <td class="right"><form method="post" action="/account/tokens/{{ t.id }}/delete" data-confirm="Revoke {{ t.name }}? Anything using it stops working."><button class="btn-icon danger" type="submit" title="Revoke" aria-label="Revoke {{ t.name }}">{% call ui::icon("trash") %}{% endcall %}</button></form></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
 {% endblock %}

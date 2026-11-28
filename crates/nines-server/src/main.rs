@@ -2,7 +2,7 @@ use std::env;
 
 use actix_web::{
     App, HttpResponse, HttpServer,
-    middleware::{Compress, DefaultHeaders},
+    middleware::{Compress, DefaultHeaders, from_fn},
     web,
     web::Data,
 };
@@ -12,18 +12,28 @@ use tracing_subscriber::EnvFilter;
 
 mod alerts;
 mod apps;
+mod audit;
 mod auth;
 mod channels;
 mod checker;
 mod crypto;
 mod error;
+mod i18n;
 mod incidents;
+mod maintenance;
 mod notify;
+mod oidc;
+mod oncall;
+mod ops;
 mod pages;
 mod pages_alerting;
 mod pages_incidents;
+mod pages_platform;
 mod settings;
+mod status_pages;
 mod svg;
+mod tokens;
+mod totp;
 mod users;
 
 #[actix_web::main]
@@ -61,6 +71,10 @@ async fn main() -> std::io::Result<()> {
 
     checker::spawn(pool.clone());
     notify::spawn_worker(pool.clone());
+    if let Err(e) = ops::housekeeping(&pool).await {
+        tracing::error!("initial housekeeping failed: {e}");
+    }
+    ops::spawn_housekeeping(pool.clone());
 
     let port: u16 = env::var("PORT")
         .ok()
@@ -78,7 +92,7 @@ async fn main() -> std::io::Result<()> {
             // Corps JSON invalide -> même format d'erreur que le reste de l'API.
             .app_data(
                 web::JsonConfig::default()
-                    .limit(64 * 1024)
+                    .limit(20 * 1024 * 1024)
                     .error_handler(|e, _| error::ApiError::BadRequest(e.to_string()).into()),
             )
             .app_data(
@@ -88,6 +102,7 @@ async fn main() -> std::io::Result<()> {
                 web::QueryConfig::default()
                     .error_handler(|e, _| error::ApiError::BadRequest(e.to_string()).into()),
             )
+            .wrap(from_fn(audit::middleware))
             .wrap(Compress::default())
             // CSP stricte : aucun script/style inline, rien de tiers.
             .wrap(
@@ -102,7 +117,21 @@ async fn main() -> std::io::Result<()> {
                     .add(("X-Frame-Options", "DENY")),
             )
             .app_data(web::FormConfig::default().limit(16 * 1024))
-            .route("/", web::get().to(pages::public))
+            .route("/", web::get().to(status_pages::status))
+            .route("/incidents.atom", web::get().to(status_pages::atom))
+            .route("/embed", web::get().to(status_pages::embed))
+            .route("/s/{slug}", web::get().to(status_pages::status_slug))
+            .route("/s/{slug}/incidents", web::get().to(status_pages::history_slug))
+            .route("/s/{slug}/incidents.atom", web::get().to(status_pages::atom_slug))
+            .route("/s/{slug}/incidents/{id}", web::get().to(status_pages::incident_slug))
+            .route("/s/{slug}/embed", web::get().to(status_pages::embed_slug))
+            .route("/badge/{id}/{kind}", web::get().to(status_pages::badge_svg))
+            .route("/page-assets/{id}/logo", web::get().to(status_pages::logo))
+            .route("/page-assets/{id}/theme.css", web::get().to(status_pages::theme))
+            .route("/metrics", web::get().to(ops::metrics))
+            .route("/auth/oidc", web::get().to(oidc::start))
+            .route("/auth/oidc/callback", web::get().to(oidc::callback))
+            .route("/login/2fa", web::post().to(pages::login_totp))
             .route("/health", web::get().to(health))
             .route("/assets/{file}", web::get().to(pages::asset))
             .route("/favicon.ico", web::get().to(|| async { HttpResponse::Found().insert_header(("Location", "/assets/logo.svg")).finish() }))
@@ -111,10 +140,15 @@ async fn main() -> std::io::Result<()> {
             .route("/register", web::get().to(pages::register_page))
             .route("/register", web::post().to(pages::register_submit))
             .route("/logout", web::post().to(pages::logout))
-            .route("/incidents", web::get().to(pages_incidents::public_history))
-            .route("/incidents/{id}", web::get().to(pages_incidents::public_detail))
-            .route("/account", web::get().to(pages::account))
-            .route("/account/password", web::post().to(pages::account_password))
+            .route("/incidents", web::get().to(status_pages::history))
+            .route("/incidents/{id}", web::get().to(status_pages::incident))
+            .route("/account", web::get().to(pages_platform::account))
+            .route("/account/password", web::post().to(pages_platform::account_password))
+            .route("/account/tokens", web::post().to(pages_platform::token_create))
+            .route("/account/tokens/{id}/delete", web::post().to(pages_platform::token_delete))
+            .route("/account/2fa/start", web::post().to(pages_platform::totp_start))
+            .route("/account/2fa/confirm", web::post().to(pages_platform::totp_confirm))
+            .route("/account/2fa/disable", web::post().to(pages_platform::totp_disable))
             .service(
                 web::scope("/admin")
                     .route("", web::get().to(pages::overview))
@@ -130,8 +164,40 @@ async fn main() -> std::io::Result<()> {
                     .route("/groups", web::post().to(pages::group_create))
                     .route("/groups/{id}/rename", web::post().to(pages::group_rename))
                     .route("/groups/{id}/delete", web::post().to(pages::group_delete))
-                    .route("/settings", web::get().to(pages::settings_page))
-                    .route("/settings", web::post().to(pages::settings_save))
+                    .route("/settings", web::get().to(pages_platform::settings_page))
+                    .route("/settings", web::post().to(pages_platform::settings_save))
+                    .route("/reorder/{what}", web::post().to(pages_platform::reorder))
+                    .route("/groups/{id}/collapse", web::post().to(pages_platform::group_collapse))
+                    .route("/users", web::get().to(pages_platform::users_list))
+                    .route("/users", web::post().to(pages_platform::user_create))
+                    .route("/users/{id}/role", web::post().to(pages_platform::user_role))
+                    .route("/users/{id}/reset-2fa", web::post().to(pages_platform::user_reset_2fa))
+                    .route("/users/{id}/delete", web::post().to(pages_platform::user_delete))
+                    .route("/audit", web::get().to(pages_platform::audit))
+                    .route("/maintenance", web::get().to(pages_platform::maintenances))
+                    .route("/maintenance/new", web::get().to(pages_platform::maintenance_new))
+                    .route("/maintenance/new", web::post().to(pages_platform::maintenance_create))
+                    .route("/maintenance/{id}", web::get().to(pages_platform::maintenance_edit))
+                    .route("/maintenance/{id}", web::post().to(pages_platform::maintenance_update))
+                    .route("/maintenance/{id}/end", web::post().to(pages_platform::maintenance_end))
+                    .route("/maintenance/{id}/delete", web::post().to(pages_platform::maintenance_delete))
+                    .route("/oncall", web::get().to(pages_platform::oncall_list))
+                    .route("/oncall", web::post().to(pages_platform::oncall_create))
+                    .route("/oncall/{id}", web::post().to(pages_platform::oncall_update))
+                    .route("/oncall/{id}/delete", web::post().to(pages_platform::oncall_delete))
+                    .route("/reports", web::get().to(pages_platform::reports))
+                    .route("/backup", web::get().to(pages_platform::backup))
+                    .route("/backup/download", web::get().to(pages_platform::backup_download))
+                    .route("/backup/import", web::post().to(pages_platform::backup_import))
+                    .route("/status-pages", web::get().to(status_pages::admin_list))
+                    .route("/status-pages/new", web::get().to(status_pages::admin_new))
+                    .route("/status-pages/new", web::post().to(status_pages::admin_create))
+                    .route("/status-pages/{id}", web::get().to(status_pages::admin_edit))
+                    .route("/status-pages/{id}", web::post().to(status_pages::admin_update))
+                    .route("/status-pages/{id}/default", web::post().to(status_pages::admin_default))
+                    .route("/status-pages/{id}/delete", web::post().to(status_pages::admin_delete))
+                    .route("/status-pages/{id}/logo", web::post().to(status_pages::admin_logo))
+                    .route("/status-pages/{id}/logo/delete", web::post().to(status_pages::admin_logo_delete))
                     .route("/alerts", web::get().to(pages_alerting::alerts))
                     .route("/alerts/{id}", web::get().to(pages_alerting::alert_detail))
                     .route("/alerts/{id}/ack", web::post().to(pages_alerting::alert_ack))
@@ -190,6 +256,27 @@ async fn main() -> std::io::Result<()> {
                     .route("/alerts/{id}/ack", web::post().to(alerts::api_ack))
                     .route("/deliveries", web::get().to(alerts::api_deliveries))
                     .route("/deliveries/{id}/retry", web::post().to(alerts::api_retry))
+                    .route("/public/status", web::get().to(status_pages::public_json))
+                    .route("/users", web::get().to(users::api_list))
+                    .route("/users", web::post().to(users::api_create))
+                    .route("/users/{id}", web::patch().to(users::api_set_role))
+                    .route("/users/{id}", web::delete().to(users::api_delete))
+                    .route("/tokens", web::get().to(tokens::api_list))
+                    .route("/tokens", web::post().to(tokens::api_create))
+                    .route("/tokens/{id}", web::delete().to(tokens::api_delete))
+                    .route("/audit", web::get().to(audit::api_list))
+                    .route("/maintenances", web::get().to(maintenance::api_list))
+                    .route("/maintenances", web::post().to(maintenance::api_create))
+                    .route("/maintenances/{id}", web::get().to(maintenance::api_get))
+                    .route("/maintenances/{id}", web::put().to(maintenance::api_update))
+                    .route("/maintenances/{id}", web::delete().to(maintenance::api_delete))
+                    .route("/oncall", web::get().to(oncall::api_list))
+                    .route("/oncall", web::post().to(oncall::api_create))
+                    .route("/oncall/{id}", web::put().to(oncall::api_update))
+                    .route("/oncall/{id}", web::delete().to(oncall::api_delete))
+                    .route("/reports/sla", web::get().to(ops::api_report))
+                    .route("/backup", web::get().to(ops::api_export))
+                    .route("/backup", web::post().to(ops::api_import))
                     .route("/settings", web::get().to(settings::get_settings))
                     .route("/settings", web::put().to(settings::put_settings))
                     .default_service(web::to(|| async {

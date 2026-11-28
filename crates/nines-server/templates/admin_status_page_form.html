@@ -1,0 +1,105 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Status page · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div class="min0"><a class="back small" href="/admin/status-pages">{% call ui::icon("back") %}{% endcall %}Status pages</a><h1>{% if id.is_some() %}{{ f.title }}{% else %}New status page{% endif %}</h1></div>
+  {% if let Some(pid) = id %}
+  <div class="actions">
+    <a class="btn" href="{% if is_default %}/{% else %}/s/{{ f.slug }}{% endif %}" target="_blank" rel="noopener">{% call ui::icon("external") %}{% endcall %}Open</a>
+    {% if !is_default %}<form method="post" action="/admin/status-pages/{{ pid }}/delete" data-confirm="Delete this status page?"><button class="btn btn-danger" type="submit">{% call ui::icon("trash") %}{% endcall %}Delete</button></form>{% endif %}
+  </div>
+  {% endif %}
+</header>
+{% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+{% if let Some(n) = notice %}<p class="notice" role="status">{{ n }}</p>{% endif %}
+
+<form method="post" action="{% if let Some(pid) = id %}/admin/status-pages/{{ pid }}{% else %}/admin/status-pages/new{% endif %}" class="form-split">
+  <div class="stack">
+    <section class="panel form">
+      <header class="panel-head"><h2>Identity</h2></header>
+      <div class="grid-2">
+        <label class="field"><span>Title</span><span class="input"><input name="title" value="{{ f.title }}" maxlength="128" required></span></label>
+        <label class="field"><span>Slug</span><span class="input"><span class="faint">/s/</span><input name="slug" value="{{ f.slug }}" maxlength="64" pattern="[a-z0-9-]+" required></span></label>
+      </div>
+      <label class="field"><span>Tagline</span><span class="input"><input name="tagline" value="{{ f.tagline }}" maxlength="160" placeholder="Live status of our services"></span></label>
+      <div class="grid-3">
+        <label class="field"><span>Language</span><span class="input"><select name="language">{% for l in languages %}<option value="{{ l.value }}"{% if l.selected %} selected{% endif %}>{{ l.label }}</option>{% endfor %}</select></span></label>
+        <label class="field"><span>Accent color</span><span class="input"><input type="color" name="accent" value="{{ f.accent }}" class="color"></span></label>
+        <label class="field"><span>Custom domain <em class="faint">optional</em></span><span class="input"><input name="domain" value="{{ f.domain }}" placeholder="status.example.com" maxlength="253"></span></label>
+      </div>
+      <small class="faint">For a custom domain, point its DNS to this server: requests whose Host matches are served this page at /.</small>
+    </section>
+
+    <section class="panel form">
+      <header class="panel-head"><h2>Background</h2></header>
+      <div class="bg-grid">
+        {% for b in backgrounds %}
+        <label class="bg-opt">
+          <input type="radio" name="background" value="{{ b.value }}"{% if b.selected %} checked{% endif %}>
+          <span class="bg-preview">{% if b.value != "none" %}<canvas data-dither="{{ b.value }}" data-static aria-hidden="true"></canvas>{% endif %}</span>
+          <span class="small">{{ b.label }}</span>
+        </label>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="panel form">
+      <header class="panel-head"><h2>Links</h2><span class="label">One per line: Label | https://…</span></header>
+      <div class="grid-2">
+        <label class="field"><span>Header</span><textarea name="header_links" rows="3" placeholder="Website | https://example.com">{{ f.header_links }}</textarea></label>
+        <label class="field"><span>Footer</span><textarea name="footer_links" rows="3" placeholder="Support | https://example.com/support">{{ f.footer_links }}</textarea></label>
+      </div>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="panel form">
+      <header class="panel-head"><h2>Display</h2></header>
+      <label class="check"><input type="checkbox" name="show_uptime"{% if f.show_uptime %} checked{% endif %}><span>Show uptime percentages</span></label>
+      <label class="check"><input type="checkbox" name="show_latency"{% if f.show_latency %} checked{% endif %}><span>Show average response time</span></label>
+      <label class="check"><input type="checkbox" name="hide_powered"{% if f.hide_powered %} checked{% endif %}><span>Hide “Powered by nines”</span></label>
+      <div class="grid-2">
+        <label class="field"><span>History</span><span class="input"><select name="history_days">{% for d in [30, 60, 90] %}<option value="{{ d }}"{% if f.history_days == *d %} selected{% endif %}>{{ d }} days</option>{% endfor %}</select></span></label>
+        <label class="field"><span>Dates</span><span class="input"><select name="timezone"><option value="local"{% if f.timezone == "local" %} selected{% endif %}>Visitor's time zone</option><option value="utc"{% if f.timezone == "utc" %} selected{% endif %}>UTC</option></select></span></label>
+      </div>
+    </section>
+    <section class="panel form">
+      <header class="panel-head"><h2>Apps</h2></header>
+      <label class="check route-all"><input type="checkbox" name="all_apps" data-toggle-routing{% if f.all_apps %} checked{% endif %}><span><strong>All public apps</strong><br><small class="faint">Apps marked public in their settings.</small></span></label>
+      <fieldset class="picks" data-routing{% if f.all_apps %} hidden{% endif %}><legend class="sr-only">Apps</legend>
+        {% for a in apps %}<label class="pick"><input type="checkbox" name="apps" value="{{ a.id }}"{% if a.selected %} checked{% endif %}><span>{{ a.name }}</span><small class="faint">{{ a.hint }}</small></label>{% endfor %}
+      </fieldset>
+      <div class="form-foot">
+        <a class="btn btn-ghost" href="/admin/status-pages">Cancel</a>
+        <button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}{% if id.is_some() %}Save{% else %}Create page{% endif %}</button>
+      </div>
+    </section>
+  </div>
+</form>
+
+{% if let Some(pid) = id %}
+<section class="panel narrow">
+  <header class="panel-head"><h2>Logo</h2><span class="label">PNG, JPEG or WebP · 512 KB max</span></header>
+  <div class="row-between">
+    <div class="logo-preview">{% if has_logo %}<img src="/page-assets/{{ pid }}/logo" alt="Current logo">{% else %}{% include "logo.svg" %}<span class="faint small">Default logo</span>{% endif %}</div>
+    <div class="actions">
+      <form method="post" action="/admin/status-pages/{{ pid }}/logo" enctype="multipart/form-data" class="inline-form">
+        <input class="file" type="file" name="logo" accept="image/png,image/jpeg,image/webp" required aria-label="Logo file">
+        <button class="btn" type="submit">Upload</button>
+      </form>
+      {% if has_logo %}<form method="post" action="/admin/status-pages/{{ pid }}/logo/delete"><button class="btn btn-ghost" type="submit">Remove</button></form>{% endif %}
+    </div>
+  </div>
+</section>
+<section class="panel">
+  <header class="panel-head"><h2>Share and embed</h2></header>
+  <dl class="kv kv-1">
+    <div><dt class="label">Embed (iframe)</dt><dd><code class="mono small">&lt;iframe src="{% if is_default %}/embed{% else %}/s/{{ f.slug }}/embed{% endif %}" width="320" height="220"&gt;&lt;/iframe&gt;</code></dd></div>
+    <div><dt class="label">JSON</dt><dd><code class="mono small">/api/public/status{% if !is_default %}?page={{ f.slug }}{% endif %}</code></dd></div>
+    <div><dt class="label">Atom feed</dt><dd><code class="mono small">{% if is_default %}{% else %}/s/{{ f.slug }}{% endif %}/incidents.atom</code></dd></div>
+    <div><dt class="label">Badges</dt><dd><code class="mono small">/badge/&lt;app id&gt;/status.svg · /badge/&lt;app id&gt;/uptime.svg</code></dd></div>
+  </dl>
+</section>
+{% endif %}
+{% endblock %}

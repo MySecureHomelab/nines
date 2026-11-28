@@ -34,6 +34,44 @@ Migrations : `crates/nines-server/migrations/NNNN_nom.sql`, embarquées au build
 - **Incident manuel touché par une alerte** : l'alerte s'y rattache, la sévérité monte au besoin, et il reçoit une note au retour de l'app. L'humain garde la main sur sa fermeture.
 - **Public** : `/` affiche les incidents actifs et ceux des 7 derniers jours, `/incidents` l'historique filtrable par service, `/incidents/{id}` la timeline. Un incident `public: false` n'y apparaît jamais.
 
+## Plateforme
+
+- **Rôles** :
+  - `viewer` : lecture seule ;
+  - `editor` : apps, groupes, incidents, maintenances, acquittements, astreintes ;
+  - `admin` : tout le reste (canaux, status pages, utilisateurs, audit, backup, réglages) ;
+  - `member` : abonné public, pas d'accès à l'admin.
+- **Tokens d'API** : préfixe `nines_`, portée `read` (GET seulement) ou `write`, expiration et révocation. Le token n'est montré qu'une fois et seul son hash est stocké.
+- **2FA TOTP** : enrôlement par QR code. Le login (page et API, champ `totp`) exige alors le code. Un admin peut réinitialiser la 2FA d'un utilisateur.
+- **SSO OIDC** : code d'autorisation avec PKCE. Variables `OIDC_ISSUER`, `OIDC_CLIENT_ID` et `OIDC_CLIENT_SECRET` ; redirect URI `<PUBLIC_URL>/auth/oidc/callback`. Le compte est rattaché par email, ou créé avec `OIDC_DEFAULT_ROLE`.
+- **Journal d'audit** : chaque requête qui modifie quelque chose (y compris les logins ratés) est enregistrée avec l'acteur, l'action, le résultat et l'IP. Conservé 365 jours.
+- **Maintenance** : pendant une fenêtre planifiée, les checks continuent mais aucune alerte ne s'ouvre et aucun rappel ne part. La status page affiche « Maintenance ».
+- **Alerting avancé** :
+  - par canal : choix des événements (panne, retour, rappel, incident) et sévérité minimum des incidents ;
+  - escalade après N minutes sans acquittement ;
+  - heures calmes en UTC (seules les pannes et les incidents high/critical passent) ;
+  - templates titre et corps avec des variables `{{app}}`, `{{cause}}`, `{{duration}}`… ;
+  - rappels toutes les N minutes (réglages) tant que l'alerte n'est pas acquittée.
+- **Astreintes** : rotation des membres tous les N jours. La personne d'astreinte est ajoutée à chaque notification.
+- **Rétention** : la table brute `checks` est purgée au-delà de `retention_days` (7 à 3650). Les agrégats journaliers `check_daily` sont conservés indéfiniment et servent à l'uptime 7 j, 30 j et 90 jours ainsi qu'aux rapports.
+- **Multi-instance** : checks et envois sont pris par un `UPDATE` conditionnel, donc une seule instance traite chaque élément.
+- **Rapports SLA** : uptime mensuel par app comparé à l'objectif (réglages), avec la durée de panne, les alertes et les incidents. Export CSV, ou impression en PDF depuis la page.
+- **Prometheus** : `/metrics`, avec `Authorization: Bearer $METRICS_TOKEN`.
+- **Backup** : export JSON de la configuration (secrets des canaux toujours chiffrés : il faut la même `SECRET_KEY`) et import en fusion.
+
+## Status pages
+
+- **Plusieurs pages** : chacune a son titre, son tagline, son fond, son logo (PNG, JPEG ou WebP), sa couleur d'accent, ses liens dans le header et le footer, et l'option de masquer « Powered by ».
+- **Adresse** : la page par défaut est servie sur `/`, les autres sur `/s/<slug>`. Une page peut aussi avoir un domaine personnalisé, servi d'après l'en-tête `Host`.
+- **Langue** : anglais ou français.
+- **Affichage** : uptime et latence affichables ou non, historique sur 30, 60 ou 90 jours, dates dans le fuseau du visiteur ou en UTC.
+- **Apps** : toutes les apps publiques, ou une sélection. Par app : nom public, description, visibilité publique. L'ordre des apps et des groupes se règle par glisser-déposer, et un groupe peut être replié.
+- **Sorties publiques** :
+  - `/incidents.atom` : flux Atom des incidents ;
+  - `/api/public/status?page=<slug>` : JSON accessible depuis n'importe quelle origine ;
+  - `/embed` : widget intégrable en iframe ;
+  - `/badge/<id>/status.svg` et `/badge/<id>/uptime.svg` : badges SVG.
+
 ## Pages
 
 | URL | Accès |
@@ -44,7 +82,11 @@ Migrations : `crates/nines-server/migrations/NNNN_nom.sql`, embarquées au build
 | `/account` | connecté : profil, changement de mot de passe |
 | `/admin`, `/admin/apps`, `/admin/apps/{id}`, `/admin/groups`, `/admin/settings` | admin |
 | `/admin/alerts`, `/admin/alerts/{id}`, `/admin/channels`, `/admin/channels/new` | admin |
-| `/admin/incidents`, `/admin/incidents/new`, `/admin/incidents/{id}` | admin |
+| `/admin/incidents`, `/admin/incidents/new`, `/admin/incidents/{id}` | viewer (lecture), editor (écriture) |
+| `/admin/maintenance`, `/admin/oncall`, `/admin/reports` | viewer (lecture), editor (écriture) |
+| `/admin/status-pages`, `/admin/users`, `/admin/audit`, `/admin/backup`, `/admin/settings` | admin |
+| `/account` (mot de passe, 2FA, tokens d'API) | connecté |
+| `/s/{slug}`, `/s/{slug}/incidents`, `/embed`, `/badge/{id}/{status,uptime}.svg`, `/incidents.atom` | public |
 
 ## API
 
@@ -64,6 +106,14 @@ Auth : `POST /api/auth/login` renvoie un `token` (et pose un cookie). Ensuite `A
 | `GET /api/alerts?state=active\|resolved&app_id=`, `GET /api/alerts/{id}`, `POST /api/alerts/{id}/ack` | admin |
 | `GET /api/deliveries?channel_id=`, `POST /api/deliveries/{id}/retry` | admin |
 | `GET /api/incidents?state=open\|resolved&app_id=`, `POST /api/incidents` `{title, severity, status, message, public, app_ids}` | admin |
-| `GET/PATCH/DELETE /api/incidents/{id}`, `POST /api/incidents/{id}/updates` `{status, message}` | admin |
+| `GET/PATCH/DELETE /api/incidents/{id}`, `POST /api/incidents/{id}/updates` `{status, message}` | editor |
+| `GET/POST /api/maintenances`, `GET/PUT/DELETE /api/maintenances/{id}` | viewer / editor |
+| `GET/POST /api/oncall`, `PUT/DELETE /api/oncall/{id}` | viewer / editor |
+| `GET /api/reports/sla?month=YYYY-MM&format=csv` | viewer |
+| `GET/POST /api/tokens`, `DELETE /api/tokens/{id}` | connecté |
+| `GET/POST /api/users`, `PATCH/DELETE /api/users/{id}` | admin |
+| `GET /api/audit?actor=&before=` | admin |
+| `GET/POST /api/backup` | admin |
+| `GET /api/public/status?page=` | public |
 
 Mot de passe admin perdu : `DELETE FROM users WHERE role='admin'` puis redémarrer, un nouveau est généré dans les logs.

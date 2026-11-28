@@ -70,6 +70,60 @@ pub struct AuthUser {
     pub role: String,
 }
 
+/// Niveau d'un rôle : member (abonné public) < viewer < editor < admin.
+pub fn level(role: &str) -> u8 {
+    match role {
+        "admin" => 3,
+        "editor" => 2,
+        "viewer" => 1,
+        _ => 0,
+    }
+}
+
+pub const TOKEN_PREFIX: &str = "nines_";
+
+async fn resolve(pool: &MySqlPool, token: &str, read_only_request: bool) -> ApiResult<AuthUser> {
+    if token.starts_with(TOKEN_PREFIX) {
+        // Token d'API : la portée "read" n'autorise que GET/HEAD.
+        let row: Option<(u64, String, String, String)> = sqlx::query_as(
+            "SELECT u.id, u.email, CAST(u.role AS CHAR), CAST(t.scope AS CHAR)
+             FROM api_tokens t JOIN users u ON u.id = t.user_id
+             WHERE t.token_hash = ? AND (t.expires_at IS NULL OR t.expires_at > NOW())",
+        )
+        .bind(token_hash(token))
+        .fetch_optional(pool)
+        .await?;
+        let Some((id, email, role, scope)) = row else {
+            return Err(ApiError::Unauthorized);
+        };
+        if scope == "read" && !read_only_request {
+            return Err(ApiError::Forbidden);
+        }
+        sqlx::query("UPDATE api_tokens SET last_used_at = NOW() WHERE token_hash = ?")
+            .bind(token_hash(token))
+            .execute(pool)
+            .await?;
+        return Ok(AuthUser { id, email, role });
+    }
+    sqlx::query_as(
+        "SELECT u.id, u.email, CAST(u.role AS CHAR) AS role
+         FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ? AND s.expires_at > NOW()",
+    )
+    .bind(token_hash(token))
+    .fetch_optional(pool)
+    .await?
+    .ok_or(ApiError::Unauthorized)
+}
+
+/// Utilisateur de la requête, sans appliquer de contrôle de rôle (utilisé aussi par l'audit).
+pub async fn current_user(req: &HttpRequest) -> Option<AuthUser> {
+    let pool = req.app_data::<Data<MySqlPool>>()?;
+    let token = request_token(req)?;
+    // Identité seule : la portée du token est vérifiée par les extracteurs, pas ici.
+    resolve(pool, &token, true).await.ok()
+}
+
 impl FromRequest for AuthUser {
     type Error = ApiError;
     type Future = Pin<Box<dyn Future<Output = ApiResult<Self>>>>;
@@ -77,42 +131,46 @@ impl FromRequest for AuthUser {
     fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
         let pool = req.app_data::<Data<MySqlPool>>().cloned();
         let token = request_token(req);
+        let read_only = matches!(
+            *req.method(),
+            actix_web::http::Method::GET | actix_web::http::Method::HEAD
+        );
         Box::pin(async move {
             let (Some(pool), Some(token)) = (pool, token) else {
                 return Err(ApiError::Unauthorized);
             };
-            sqlx::query_as(
-                "SELECT u.id, u.email, CAST(u.role AS CHAR) AS role
-                 FROM sessions s JOIN users u ON u.id = s.user_id
-                 WHERE s.token_hash = ? AND s.expires_at > NOW()",
-            )
-            .bind(token_hash(&token))
-            .fetch_optional(pool.get_ref())
-            .await?
-            .ok_or(ApiError::Unauthorized)
+            resolve(&pool, &token, read_only).await
         })
     }
 }
 
-/// Comme `AuthUser`, mais refuse tout ce qui n'est pas admin.
-pub struct Admin(pub AuthUser);
+/// Extracteurs par rôle minimum : `Viewer` (lecture), `Editor` (exploitation), `Admin` (instance).
+macro_rules! role_extractor {
+    ($name:ident, $min:expr) => {
+        pub struct $name(pub AuthUser);
 
-impl FromRequest for Admin {
-    type Error = ApiError;
-    type Future = Pin<Box<dyn Future<Output = ApiResult<Self>>>>;
+        impl FromRequest for $name {
+            type Error = ApiError;
+            type Future = Pin<Box<dyn Future<Output = ApiResult<Self>>>>;
 
-    fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
-        let user = AuthUser::from_request(req, payload);
-        Box::pin(async move {
-            let user = user.await?;
-            if user.role == "admin" {
-                Ok(Admin(user))
-            } else {
-                Err(ApiError::Forbidden)
+            fn from_request(req: &HttpRequest, payload: &mut Payload) -> Self::Future {
+                let user = AuthUser::from_request(req, payload);
+                Box::pin(async move {
+                    let user = user.await?;
+                    if level(&user.role) >= $min {
+                        Ok($name(user))
+                    } else {
+                        Err(ApiError::Forbidden)
+                    }
+                })
             }
-        })
-    }
+        }
+    };
 }
+
+role_extractor!(Viewer, 1);
+role_extractor!(Editor, 2);
+role_extractor!(Admin, 3);
 
 /// Anti brute-force : 10 échecs par IP sur 15 min.
 // ponytail: en mémoire, par process ; à déplacer en base si plusieurs instances.
@@ -147,7 +205,7 @@ impl LoginLimiter {
 }
 
 /// Derrière un reverse proxy, TRUST_PROXY=true pour lire X-Forwarded-For (sinon tout le monde a l'IP du proxy).
-fn client_ip(req: &HttpRequest) -> Option<IpAddr> {
+pub fn client_ip(req: &HttpRequest) -> Option<IpAddr> {
     let trust_proxy = matches!(env::var("TRUST_PROXY").as_deref(), Ok("1" | "true"));
     let info = req.connection_info();
     let addr = if trust_proxy {
@@ -189,6 +247,8 @@ async fn create_session(pool: &MySqlPool, user_id: u64) -> ApiResult<String> {
 pub struct LoginBody {
     email: String,
     password: String,
+    /// Code à 6 chiffres si la 2FA est active.
+    totp: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -197,16 +257,24 @@ struct UserRow {
     email: String,
     role: String,
     password_hash: String,
+    totp_enabled: bool,
 }
 
-/// Vérifie les identifiants (avec l'anti brute-force) et ouvre une session.
+pub enum Login {
+    /// Identifiants valides, session ouverte.
+    Session(AuthUser, String),
+    /// Mot de passe valide, code TOTP attendu (jeton de challenge).
+    NeedsTotp(String),
+}
+
+/// Vérifie les identifiants (avec l'anti brute-force). Si la 2FA est active, renvoie un challenge.
 pub async fn authenticate(
     req: &HttpRequest,
     pool: &MySqlPool,
     limiter: &LoginLimiter,
     email: &str,
     password: String,
-) -> ApiResult<(AuthUser, String)> {
+) -> ApiResult<Login> {
     let ip = client_ip(req);
     if ip.is_some_and(|ip| limiter.blocked(ip)) {
         return Err(ApiError::TooManyRequests);
@@ -214,7 +282,7 @@ pub async fn authenticate(
 
     let email = email.trim().to_lowercase();
     let user: Option<UserRow> = sqlx::query_as(
-        "SELECT id, email, CAST(role AS CHAR) AS role, password_hash FROM users WHERE email = ?",
+        "SELECT id, email, CAST(role AS CHAR) AS role, password_hash, totp_enabled FROM users WHERE email = ?",
     )
     .bind(&email)
     .fetch_optional(pool)
@@ -237,9 +305,13 @@ pub async fn authenticate(
     if let Some(ip) = ip {
         limiter.reset(ip);
     }
-
+    if user.totp_enabled {
+        return Ok(Login::NeedsTotp(
+            crate::totp::create_challenge(pool, user.id).await?,
+        ));
+    }
     let token = create_session(pool, user.id).await?;
-    Ok((
+    Ok(Login::Session(
         AuthUser {
             id: user.id,
             email: user.email,
@@ -249,6 +321,36 @@ pub async fn authenticate(
     ))
 }
 
+/// Termine un login 2FA : code valide → session.
+pub async fn complete_totp(
+    req: &HttpRequest,
+    pool: &MySqlPool,
+    limiter: &LoginLimiter,
+    challenge: &str,
+    code: &str,
+) -> ApiResult<(AuthUser, String)> {
+    let ip = client_ip(req);
+    if ip.is_some_and(|ip| limiter.blocked(ip)) {
+        return Err(ApiError::TooManyRequests);
+    }
+    match crate::totp::verify_challenge(pool, challenge, code).await {
+        Ok(user) => {
+            let token = create_session(pool, user.id).await?;
+            Ok((user, token))
+        }
+        Err(e) => {
+            if let Some(ip) = ip {
+                limiter.fail(ip);
+            }
+            Err(e)
+        }
+    }
+}
+
+pub async fn session_for(pool: &MySqlPool, user_id: u64) -> ApiResult<String> {
+    create_session(pool, user_id).await
+}
+
 pub async fn login(
     req: HttpRequest,
     pool: Data<MySqlPool>,
@@ -256,7 +358,14 @@ pub async fn login(
     body: web::Json<LoginBody>,
 ) -> ApiResult<HttpResponse> {
     let body = body.into_inner();
-    let (user, token) = authenticate(&req, &pool, &limiter, &body.email, body.password).await?;
+    let (user, token) =
+        match authenticate(&req, &pool, &limiter, &body.email, body.password).await? {
+            Login::Session(user, token) => (user, token),
+            Login::NeedsTotp(challenge) => match body.totp {
+                Some(code) => complete_totp(&req, &pool, &limiter, &challenge, &code).await?,
+                None => return Err(ApiError::BadRequest("totp code required".into())),
+            },
+        };
     Ok(HttpResponse::Ok()
         .cookie(session_cookie(&token, CookieDuration::days(SESSION_DAYS)))
         .json(serde_json::json!({ "token": token, "user": user })))

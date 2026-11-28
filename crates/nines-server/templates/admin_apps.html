@@ -5,7 +5,7 @@
 {% block content %}
 <header class="page-head">
   <div><span class="label">Monitoring</span><h1>Apps</h1></div>
-  <a class="btn btn-primary" href="/admin/apps/new">{% call ui::icon("plus") %}{% endcall %}New app</a>
+  {% if shell.can_edit %}<a class="btn btn-primary" href="/admin/apps/new">{% call ui::icon("plus") %}{% endcall %}New app</a>{% endif %}
 </header>
 <nav class="chips" aria-label="Filter by group">
   <a href="/admin/apps"{% if all_active %} aria-current="page"{% endif %}>All</a>

@@ -1,30 +1,31 @@
 {% extends "base.html" %}
-{% import "ui.html" as ui %}
-{% block title %}{{ s.instance_name }} · Status{% endblock %}
-{% block head %}<meta http-equiv="refresh" content="60"><meta name="description" content="{{ s.tagline }}">{% endblock %}
+{% block title %}{{ p.title }}{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="60"><meta name="description" content="{{ p.tagline }}">{% include "_public_head.html" %}{% endblock %}
 {% block body_class %}public{% endblock %}
 {% block body %}
 <header class="hero">
-  {% if s.background != "none" %}<canvas class="dither" data-dither="{{ s.background }}" aria-hidden="true"></canvas>{% endif %}
+  {% if p.background != "none" %}<canvas class="dither" data-dither="{{ p.background }}" aria-hidden="true"></canvas>{% endif %}
   <div class="hero-fade" aria-hidden="true"></div>
-  <div class="wrap hero-inner">
-    <nav class="topbar">
-      <a class="brand" href="/">{% include "logo.svg" %}<span>{{ s.instance_name }}</span></a>
-      <span class="mono faint small">Updated <time datetime="{{ updated_iso }}" data-rel>{{ updated }}</time></span>
-    </nav>
-    <div class="hero-grid">
-      <div class="hero-copy">
-        <span class="banner banner-{{ banner }}"><i class="pulse"></i>{{ banner_text }}</span>
-        <h1>{% if s.tagline.is_empty() %}{{ s.instance_name }} status{% else %}{{ s.tagline }}{% endif %}</h1>
-        <dl class="hero-stats">
-          <div><dt class="label">Services up</dt><dd>{{ apps_up }}<small>/{{ apps_total }}</small></dd></div>
-          <div><dt class="label">Avg response · 24h</dt><dd>{{ avg_latency }}</dd></div>
-        </dl>
+  <div class="hero-inner">
+    {% include "_public_top.html" %}
+    <div class="wrap">
+      <div class="hero-grid{% if !p.show_uptime %} no-gauge{% endif %}">
+        <div class="hero-copy">
+          <span class="banner banner-{{ banner }}"><i class="pulse"></i>{% if banner == "up" %}{{ c.t("banner_up") }}{% else if banner == "warn" %}{{ c.t("banner_warn") }}{% else if banner == "down" %}{{ c.t("banner_down") }}{% else if banner == "maintenance" %}{{ c.t("banner_maintenance") }}{% else %}{{ c.t("banner_none") }}{% endif %}</span>
+          <h1>{% if p.tagline.is_empty() %}{{ p.title }}{% else %}{{ p.tagline }}{% endif %}</h1>
+          <dl class="hero-stats">
+            <div><dt class="label">{{ c.t("services_up") }}</dt><dd>{{ apps_up }}<small>/{{ apps_total }}</small></dd></div>
+            {% if p.show_latency %}<div><dt class="label">{{ c.t("avg_response") }}</dt><dd>{{ avg_latency }}</dd></div>{% endif %}
+          </dl>
+        </div>
+        {% if p.show_uptime %}
+        <figure class="gauge-wrap">
+          {{ gauge|safe }}
+          <figcaption class="gauge-label"><strong>{{ uptime_30 }}</strong><span class="label">{{ c.t("uptime_30") }}</span></figcaption>
+        </figure>
+        {% endif %}
       </div>
-      <figure class="gauge-wrap">
-        {{ gauge|safe }}
-        <figcaption class="gauge-label"><strong>{{ uptime_30 }}</strong><span class="label">Uptime · 30d</span></figcaption>
-      </figure>
+      <p class="mono faint small hero-updated">{{ c.t("updated") }} <time datetime="{{ updated_iso }}" data-rel>{{ updated }}</time></p>
     </div>
   </div>
 </header>
@@ -32,47 +33,66 @@
 <main class="wrap public-main">
   {% if !active_incidents.is_empty() %}
   <section class="pub-section">
-    <h2>Active incidents</h2>
+    <h2>{{ c.t("active_incidents") }}</h2>
+    <div class="inc-list">{% for ic in active_incidents %}{% include "_pub_incident_card.html" %}{% endfor %}</div>
+  </section>
+  {% endif %}
+
+  {% if !maintenances.is_empty() %}
+  <section class="pub-section">
+    <h2>{{ c.t("maintenance_title") }}</h2>
     <div class="inc-list">
-      {% for c in active_incidents %}{% let base = "/incidents" %}{% include "_incident_card.html" %}{% endfor %}
+      {% for m in maintenances %}
+      <article class="mt-card mt-{{ m.state }}">
+        <div class="inc-main">
+          <div class="inc-title"><strong>{{ m.title }}</strong></div>
+          {% if !m.apps.is_empty() %}<ul class="tags">{% for a in m.apps %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
+          {% if !m.message.is_empty() %}<p class="muted small">{{ m.message }}</p>{% endif %}
+        </div>
+        <div class="inc-side">
+          <span class="stage stage-maint">{% if m.state == "in_progress" %}{{ c.t("in_progress") }}{% else %}{{ c.t("scheduled") }}{% endif %}</span>
+          <span class="mono faint small"><time datetime="{{ m.starts_iso }}"{% if !c.utc %} data-local{% endif %}>{{ m.starts_human }}</time> → <time datetime="{{ m.ends_iso }}"{% if !c.utc %} data-local{% endif %}>{{ m.ends_human }}</time></span>
+        </div>
+      </article>
+      {% endfor %}
     </div>
   </section>
   {% endif %}
+
   {% if groups.is_empty() %}
-  <section class="panel empty"><p>No services are monitored yet.</p></section>
+  <section class="panel empty"><p>{{ c.t("no_services") }}</p></section>
   {% endif %}
   {% for g in groups %}
-  <section class="panel">
-    <header class="panel-head"><h2>{{ g.name }}</h2>{% call ui::pill(g.status) %}{% endcall %}</header>
+  <details class="panel group"{% if !g.collapsed %} open{% endif %}>
+    <summary class="panel-head"><h2>{{ g.name }}</h2><span class="pill pill-{{ g.status }}"><i></i>{{ c.t(g.status) }}</span></summary>
     {% for a in g.apps %}
     <article class="svc">
       <div class="svc-head">
-        <h3><i class="dot dot-{{ a.status }}"></i>{{ a.name }}</h3>
-        <span class="mono small">{{ a.uptime }} <span class="faint">· 30d</span></span>
+        <h3><i class="dot dot-{{ a.status }}"></i>{{ a.name }}{% if a.status == "maintenance" %} <span class="stage stage-maint">{{ c.t("maintenance") }}</span>{% endif %}</h3>
+        {% if p.show_uptime %}<span class="mono small">{{ a.uptime }} <span class="faint">· 30d</span></span>{% endif %}
       </div>
+      {% if !a.description.is_empty() %}<p class="muted small svc-desc">{{ a.description }}</p>{% endif %}
       {{ a.bars|safe }}
-      <div class="svc-axis mono faint small"><span>90 days ago</span><span>Today</span></div>
+      <div class="svc-axis mono faint small"><span>{{ p.history_days }} {{ c.t("days_ago") }}</span><span>{{ c.t("today") }}</span></div>
     </article>
     {% endfor %}
-  </section>
+  </details>
   {% endfor %}
+
   <section class="pub-section">
-    <header class="pub-section-head"><h2>Recent incidents</h2><a class="link small" href="/incidents">View all →</a></header>
+    <header class="pub-section-head"><h2>{{ c.t("recent_incidents") }}</h2><a class="link small" href="{{ c.base }}/incidents">{{ c.t("view_all") }}</a></header>
     {% if recent_incidents.is_empty() %}
-    <p class="muted small">No incidents in the last 7 days.</p>
+    <p class="muted small">{{ c.t("no_recent") }}</p>
     {% else %}
-    <div class="inc-list">{% for c in recent_incidents %}{% let base = "/incidents" %}{% include "_incident_card.html" %}{% endfor %}</div>
+    <div class="inc-list">{% for ic in recent_incidents %}{% include "_pub_incident_card.html" %}{% endfor %}</div>
     {% endif %}
   </section>
   <ul class="legend mono small faint" aria-label="Legend">
-    <li><i class="sq b-up"></i>No downtime</li>
-    <li><i class="sq b-warn"></i>Partial</li>
-    <li><i class="sq b-down"></i>Outage</li>
-    <li><i class="sq b-none"></i>No data</li>
+    <li><i class="sq b-up"></i>{{ c.t("no_downtime") }}</li>
+    <li><i class="sq b-warn"></i>{{ c.t("partial") }}</li>
+    <li><i class="sq b-down"></i>{{ c.t("outage") }}</li>
+    <li><i class="sq b-none"></i>{{ c.t("no_data") }}</li>
   </ul>
 </main>
-<footer class="wrap footer mono small faint">
-  <span>Powered by nines</span>
-  <span><a href="/incidents">Incident history</a> · <a href="/login">Sign in</a></span>
-</footer>
+{% include "_public_foot.html" %}
 {% endblock %}

@@ -10,7 +10,7 @@
   </div>
   <div class="actions">
     {% if i.public %}<a class="btn" href="/incidents/{{ i.id }}" target="_blank" rel="noopener">{% call ui::icon("external") %}{% endcall %}Public page</a>{% endif %}
-    <form method="post" action="/admin/incidents/{{ i.id }}/delete" data-confirm="Delete this incident and all its updates?"><button class="btn btn-danger" type="submit">{% call ui::icon("trash") %}{% endcall %}Delete</button></form>
+    {% if shell.can_edit %}<form method="post" action="/admin/incidents/{{ i.id }}/delete" data-confirm="Delete this incident and all its updates?"><button class="btn btn-danger" type="submit">{% call ui::icon("trash") %}{% endcall %}Delete</button></form>{% endif %}
   </div>
 </header>
 
@@ -22,7 +22,7 @@
 
 <div class="split split-wide">
   <section class="panel">
-    <header class="panel-head"><h2>Post an update</h2><span class="label">Next resolution step</span></header>
+    {% if shell.can_edit %}<header class="panel-head"><h2>Post an update</h2><span class="label">Next resolution step</span></header>
     <form method="post" action="/admin/incidents/{{ i.id }}/steps" class="form">
       <div class="stage-picker">
         {% for v in ["investigating", "identified", "monitoring", "resolved"] %}
@@ -31,7 +31,7 @@
       </div>
       <label class="field"><span class="sr-only">Message</span><textarea name="message" rows="4" maxlength="5000" placeholder="{% if i.resolved %}Reopen with an update…{% else %}What changed? E.g. “The root cause was identified, a fix is being deployed.”{% endif %}" required></textarea></label>
       <div class="form-foot"><button class="btn btn-primary" type="submit">{% call ui::icon("send") %}{% endcall %}Post update</button></div>
-    </form>
+    </form>{% endif %}
 
     <h2 class="section-title">Timeline</h2>
     <ol class="steps">
@@ -59,7 +59,7 @@
       <ul class="affected">{% for a in alerts %}<li><a href="/admin/alerts/{{ a.0 }}">#{{ a.0 }} · {{ a.1 }}</a>{% if a.2 %}{% call ui::pill("active") %}{% endcall %}{% else %}{% call ui::pill("resolved") %}{% endcall %}{% endif %}</li>{% endfor %}</ul>
     </section>
     {% endif %}
-    <details class="panel">
+    {% if shell.can_edit %}<details class="panel">
       <summary><h2>Edit incident</h2><span class="label">Title, severity, apps</span></summary>
       <form method="post" action="/admin/incidents/{{ i.id }}/edit" class="form edit-form">
         <label class="field"><span>Title</span><span class="input"><input name="title" value="{{ i.title }}" maxlength="200" required></span></label>
@@ -70,7 +70,7 @@
         <label class="check"><input type="checkbox" name="public"{% if i.public %} checked{% endif %}><span>Show on the public status page</span></label>
         <div class="form-foot"><button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}Save</button></div>
       </form>
-    </details>
+    </details>{% endif %}
   </div>
 </div>
 {% endblock %}

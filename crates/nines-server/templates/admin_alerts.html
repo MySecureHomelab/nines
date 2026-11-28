@@ -50,7 +50,7 @@
         {% endif %}
       </div>
       <div class="alert-actions">
-        {% if a.acked_by.is_none() %}
+        {% if a.acked_by.is_none() && shell.can_edit %}
         <form method="post" action="/admin/alerts/{{ a.id }}/ack"><button class="btn btn-primary btn-sm" type="submit">{% call ui::icon("check") %}{% endcall %}Acknowledge</button></form>
         {% endif %}
         <a class="btn btn-sm" href="/admin/apps/{{ a.app_id }}">App</a>

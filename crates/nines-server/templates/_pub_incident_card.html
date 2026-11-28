@@ -1,0 +1,11 @@
+<a class="inc-card inc-{{ ic.severity }}{% if ic.resolved %} is-resolved{% endif %}" href="{{ c.base }}/incidents/{{ ic.id }}">
+  <div class="inc-main">
+    <div class="inc-title"><strong>{{ ic.title }}</strong></div>
+    {% if !ic.apps.is_empty() %}<ul class="tags">{% for a in ic.apps %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
+    {% if !ic.last_message.is_empty() %}<p class="muted small inc-last">{{ ic.last_message }}</p>{% endif %}
+  </div>
+  <div class="inc-side">
+    <span class="stage stage-{{ ic.status }}">{{ c.t(ic.status) }}</span>
+    <span class="mono faint small">{% if ic.resolved %}{{ c.t("lasted") }} {{ ic.duration }}{% else %}<time datetime="{{ ic.started_iso }}" data-rel>{{ ic.started_human }}</time>{% endif %}</span>
+  </div>
+</a>

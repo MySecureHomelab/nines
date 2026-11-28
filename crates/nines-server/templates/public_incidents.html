@@ -1,30 +1,30 @@
 {% extends "base.html" %}
-{% import "ui.html" as ui %}
-{% block title %}Incident history · {{ s.instance_name }}{% endblock %}
+{% block title %}{{ c.t("incident_history") }} · {{ c.title }}{% endblock %}
+{% block head %}{% include "_public_head.html" %}{% endblock %}
 {% block body_class %}public plain{% endblock %}
 {% block body %}
 {% include "_public_top.html" %}
 <main class="wrap public-page">
-  <h1>Incident history</h1>
-  <nav class="chips" aria-label="Filter by service">
-    <a href="/incidents"{% if !filtered %} aria-current="page"{% endif %}>All services</a>
-    {% for a in apps %}<a href="/incidents?app={{ a.0 }}"{% if a.2 %} aria-current="page"{% endif %}>{{ a.1 }}</a>{% endfor %}
+  <h1>{{ c.t("incident_history") }}</h1>
+  <nav class="chips" aria-label="{{ c.t("all_services") }}">
+    <a href="{{ c.base }}/incidents"{% if !filtered %} aria-current="page"{% endif %}>{{ c.t("all_services") }}</a>
+    {% for a in apps %}<a href="{{ c.base }}/incidents?app={{ a.0 }}"{% if a.2 %} aria-current="page"{% endif %}>{{ a.1 }}</a>{% endfor %}
   </nav>
   {% if incidents.is_empty() %}
-  <section class="panel empty"><p>No incidents reported.</p></section>
+  <section class="panel empty"><p>{{ c.t("no_incidents") }}</p></section>
   {% else %}
   <div class="hist-list">
-    {% for c in incidents %}
-    <a class="hist-row" href="/incidents/{{ c.id }}">
-      <span class="hist-icon inc-ic-{{ c.severity }}" aria-hidden="true">!</span>
-      <strong class="ellipsis">{{ c.title }}</strong>
-      {% if c.severity == "critical" || c.severity == "high" %}{% call ui::sev(c.severity) %}{% endcall %}{% endif %}
-      {% call ui::stage_badge(c.status) %}{% endcall %}
-      <span class="mono faint small">{{ c.started_human }}</span>
+    {% for ic in incidents %}
+    <a class="hist-row" href="{{ c.base }}/incidents/{{ ic.id }}">
+      <span class="hist-icon inc-ic-{{ ic.severity }}" aria-hidden="true">!</span>
+      <strong class="ellipsis">{{ ic.title }}</strong>
+      {% if ic.severity == "critical" || ic.severity == "high" %}<span class="sev sev-{{ ic.severity }}"><i></i>{{ c.t(ic.severity) }}</span>{% endif %}
+      <span class="stage stage-{{ ic.status }}">{{ c.t(ic.status) }}</span>
+      <span class="mono faint small"><time datetime="{{ ic.started_iso }}"{% if !c.utc %} data-local{% endif %}>{{ ic.started_human }}</time></span>
     </a>
     {% endfor %}
   </div>
   {% endif %}
 </main>
-<footer class="wrap footer mono small faint"><span>Powered by nines</span><a href="/login">Sign in</a></footer>
+{% include "_public_foot.html" %}
 {% endblock %}

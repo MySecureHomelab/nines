@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{MySql, MySqlPool, Transaction};
 
-use crate::auth::Admin;
+use crate::auth::{Editor, Viewer};
 use crate::error::{ApiError, ApiResult};
 
 pub const SEVERITIES: &[&str] = &["low", "medium", "high", "critical"];
@@ -236,6 +236,7 @@ pub async fn declare(pool: &MySqlPool, input: NewIncident, author: u64) -> ApiRe
         &message,
     )
     .await?;
+    notify(&mut tx, id).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -315,6 +316,7 @@ pub async fn post_step(
     fetch(pool, id).await?;
     let mut tx = pool.begin().await?;
     push_step(&mut tx, id, status, &message, Some(author)).await?;
+    notify(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -326,6 +328,61 @@ pub async fn remove(pool: &MySqlPool, id: u64) -> ApiResult<()> {
         .await?;
     if res.rows_affected() == 0 {
         return Err(ApiError::NotFound);
+    }
+    Ok(())
+}
+
+/// Prévient les canaux concernés d'une déclaration ou d'une nouvelle étape d'incident manuel.
+/// Les incidents automatiques ne notifient pas : l'alerte qui les a ouverts l'a déjà fait.
+async fn notify(tx: &mut Transaction<'_, MySql>, id: u64) -> Result<(), sqlx::Error> {
+    let (title, severity, status, source): (String, String, String, String) = sqlx::query_as(
+        "SELECT title, CAST(severity AS CHAR), CAST(status AS CHAR), CAST(source AS CHAR) FROM incidents WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if source != "manual" {
+        return Ok(());
+    }
+    let message: Option<String> = sqlx::query_scalar(
+        "SELECT message FROM incident_updates WHERE incident_id = ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let apps: Vec<String> = sqlx::query_scalar("SELECT a.name FROM incident_apps ia JOIN apps a ON a.id = ia.app_id WHERE ia.incident_id = ? ORDER BY a.name")
+        .bind(id)
+        .fetch_all(&mut **tx)
+        .await?;
+    let instance: Option<String> =
+        sqlx::query_scalar("SELECT `value` FROM settings WHERE `key` = 'instance_name'")
+            .fetch_optional(&mut **tx)
+            .await?;
+    let mut ev = crate::notify::Event {
+        event: "incident".into(),
+        instance: instance.unwrap_or_else(|| "nines".into()),
+        app_name: apps.join(", "),
+        started_at: Some(Utc::now()),
+        incident_id: Some(id),
+        incident_title: Some(title),
+        incident_status: Some(status),
+        severity: Some(severity.clone()),
+        message,
+        link: crate::channels::public_link(&format!("/admin/incidents/{id}")),
+        ..Default::default()
+    };
+    ev.on_call = crate::oncall::current(tx).await?;
+    let payload = serde_json::to_string(&ev).unwrap_or_default();
+    let urgent = matches!(severity.as_str(), "high" | "critical");
+    for r in crate::channels::for_incident(tx, id).await? {
+        let quiet = r.in_quiet_hours(Utc::now().time()) && !urgent;
+        if r.events.split(',').any(|e| e == "incident")
+            && r.accepts_severity(&severity)
+            && r.escalate_after_minutes == 0
+            && !quiet
+        {
+            crate::alerts::insert_delivery(tx, r.id, None, Some(id), "incident", &payload).await?;
+        }
     }
     Ok(())
 }
@@ -463,7 +520,7 @@ pub struct ListQuery {
 }
 
 pub async fn api_list(
-    _: Admin,
+    _: Viewer,
     pool: Data<MySqlPool>,
     q: web::Query<ListQuery>,
 ) -> ApiResult<HttpResponse> {
@@ -501,7 +558,7 @@ async fn full(pool: &MySqlPool, id: u64) -> ApiResult<serde_json::Value> {
 }
 
 pub async fn api_get(
-    _: Admin,
+    _: Viewer,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> ApiResult<HttpResponse> {
@@ -509,7 +566,7 @@ pub async fn api_get(
 }
 
 pub async fn api_create(
-    admin: Admin,
+    admin: Editor,
     pool: Data<MySqlPool>,
     body: web::Json<NewIncident>,
 ) -> ApiResult<HttpResponse> {
@@ -518,7 +575,7 @@ pub async fn api_create(
 }
 
 pub async fn api_update(
-    _: Admin,
+    _: Editor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
     body: web::Json<IncidentMeta>,
@@ -529,7 +586,7 @@ pub async fn api_update(
 }
 
 pub async fn api_delete(
-    _: Admin,
+    _: Editor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
 ) -> ApiResult<HttpResponse> {
@@ -544,7 +601,7 @@ pub struct StepBody {
 }
 
 pub async fn api_step(
-    admin: Admin,
+    admin: Editor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
     body: web::Json<StepBody>,

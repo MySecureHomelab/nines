@@ -7,7 +7,7 @@
   <div><span class="label">Alerting</span><h1>Incidents</h1></div>
   <div class="actions">
     <a class="btn" href="/incidents" target="_blank" rel="noopener">{% call ui::icon("external") %}{% endcall %}Public history</a>
-    <a class="btn btn-primary" href="/admin/incidents/new">{% call ui::icon("plus") %}{% endcall %}Declare incident</a>
+    {% if shell.can_edit %}<a class="btn btn-primary" href="/admin/incidents/new">{% call ui::icon("plus") %}{% endcall %}Declare incident</a>{% endif %}
   </div>
 </header>
 <section class="stats stats-4">

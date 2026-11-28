@@ -1,0 +1,34 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Reports · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><span class="label">Monitoring</span><h1>SLA report · {{ month }}</h1><p class="muted small">Target {{ target }}% · {{ met }} of {{ measured }} measured apps met it</p></div>
+  <div class="actions no-print">
+    <a class="btn" href="/admin/reports?month={{ prev }}">{% call ui::icon("back") %}{% endcall %}{{ prev }}</a>
+    {% if let Some(n) = next %}<a class="btn" href="/admin/reports?month={{ n }}">{{ n }} →</a>{% endif %}
+    <a class="btn" href="/admin/reports?month={{ month }}&format=csv">Export CSV</a>
+    <button class="btn btn-primary" type="button" data-print>Print / PDF</button>
+  </div>
+</header>
+<section class="panel">
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>App</th><th>Uptime</th><th>SLA</th><th class="hide-sm">Downtime</th><th class="hide-sm">Alerts</th><th class="hide-sm">Incidents</th><th class="hide-sm">Checks</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td><a class="row-link" href="/admin/apps/{{ r.app_id }}"><strong>{{ r.app }}</strong><span class="faint small">{{ r.group }}</span></a></td>
+          <td class="mono">{{ r.uptime_label() }}</td>
+          <td>{% match r.met %}{% when Some(true) %}<span class="pill pill-up"><i></i>Met</span>{% when Some(false) %}<span class="pill pill-down"><i></i>Missed</span>{% when None %}<span class="faint small">no data</span>{% endmatch %}</td>
+          <td class="hide-sm mono">{{ r.downtime_minutes }} min</td>
+          <td class="hide-sm mono">{{ r.alerts }}</td>
+          <td class="hide-sm mono">{{ r.incidents }}</td>
+          <td class="hide-sm mono faint">{{ r.checks }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

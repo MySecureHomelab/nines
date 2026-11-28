@@ -54,6 +54,25 @@
         {% for a in apps %}<label class="pick"><input type="checkbox" name="apps" value="{{ a.id }}"{% if a.selected %} checked{% endif %}><span>{{ a.name }}</span><small class="faint">{{ a.hint }}</small></label>{% endfor %}
       </fieldset>
     </div>
+    <h2 class="section-title">Filters</h2>
+    <fieldset class="field"><legend>Events</legend>
+      <div class="check-row">
+        {% for e in events %}<label class="check"><input type="checkbox" name="events" value="{{ e.0 }}"{% if e.2 %} checked{% endif %}><span>{{ e.1 }}</span></label>{% endfor %}
+      </div>
+    </fieldset>
+    <div class="grid-2">
+      <label class="field"><span>Incidents from severity</span><span class="input"><select name="min_severity">{% for v in ["low", "medium", "high", "critical"] %}<option value="{{ v }}"{% if min_severity == v.to_string() %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></span></label>
+      <label class="field"><span>Escalate after (min)</span><span class="input"><input type="number" name="escalate_after_minutes" value="{{ escalate_after_minutes }}" min="0" max="1440"></span><small class="faint">0 = notify right away. Otherwise only if not acknowledged by then.</small></label>
+    </div>
+    <div class="grid-2">
+      <label class="field"><span>Quiet hours from (UTC)</span><span class="input"><input type="time" name="quiet_start" value="{{ quiet_start }}"></span></label>
+      <label class="field"><span>to</span><span class="input"><input type="time" name="quiet_end" value="{{ quiet_end }}"></span></label>
+    </div>
+    <small class="faint">During quiet hours only outages and high or critical incidents go out.</small>
+    <h2 class="section-title">Message template <em class="faint">optional</em></h2>
+    <label class="field"><span>Title</span><span class="input"><input name="title_template" value="{{ title_template }}" maxlength="255" placeholder="{{ "{{" }}title}}"></span></label>
+    <label class="field"><span>Body</span><textarea name="body_template" rows="3" maxlength="4000" placeholder="{{ "{{" }}app}} · {{ "{{" }}cause}} · down for {{ "{{" }}duration}}&#10;{{ "{{" }}link}}">{{ body_template }}</textarea>
+      <small class="faint">Variables: {{ "{{" }}app}} {{ "{{" }}event}} {{ "{{" }}cause}} {{ "{{" }}duration}} {{ "{{" }}link}} {{ "{{" }}instance}} {{ "{{" }}title}} {{ "{{" }}severity}} {{ "{{" }}status}} {{ "{{" }}message}} {{ "{{" }}on_call}}</small></label>
     <div class="form-foot">
       <a class="btn btn-ghost" href="/admin/channels">Cancel</a>
       <button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}{% if edit_id.is_some() %}Save changes{% else %}Create channel{% endif %}</button>

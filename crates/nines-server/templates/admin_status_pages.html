@@ -1,0 +1,27 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Status pages · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><span class="label">Instance</span><h1>Status pages</h1><p class="muted small">One public page per product or customer, each with its own apps, branding, language and domain.</p></div>
+  <a class="btn btn-primary" href="/admin/status-pages/new">{% call ui::icon("plus") %}{% endcall %}New status page</a>
+</header>
+<section class="panel">
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Page</th><th>Address</th><th class="hide-sm">Apps</th><th class="hide-sm">Language</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        {% for p in pages %}
+        <tr>
+          <td><a class="row-link" href="/admin/status-pages/{{ p.id }}"><strong>{{ p.title }}</strong><span class="faint small">{% if p.is_default %}default page{% else %}{{ p.slug }}{% endif %}</span></a></td>
+          <td class="mono small">{% if p.is_default %}<a class="link" href="/" target="_blank" rel="noopener">/</a>{% else %}<a class="link" href="/s/{{ p.slug }}" target="_blank" rel="noopener">/s/{{ p.slug }}</a>{% endif %}{% if let Some(d) = p.domain %} · {{ d }}{% endif %}</td>
+          <td class="hide-sm small">{% if p.all_apps %}All public apps{% else %}{{ self.count(p.id) }} selected{% endif %}</td>
+          <td class="hide-sm"><span class="tag">{{ p.language }}</span></td>
+          <td class="right">{% if !p.is_default %}<form method="post" action="/admin/status-pages/{{ p.id }}/default"><button class="btn btn-sm" type="submit">Make default</button></form>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

@@ -4,25 +4,35 @@
 {% block body %}
 <div class="layout">
   <aside class="sidebar">
-    <a class="brand" href="{% if shell.is_admin %}/admin{% else %}/account{% endif %}">{% include "logo.svg" %}<span>{{ shell.instance }}</span></a>
+    <a class="brand" href="{% if shell.role != "member" %}/admin{% else %}/account{% endif %}">{% include "logo.svg" %}<span>{{ shell.instance }}</span></a>
     <nav class="nav" aria-label="Main">
-      {% if shell.is_admin %}
+      {% if shell.role != "member" %}
       <span class="label nav-label">Monitoring</span>
       <a href="/admin"{% if shell.nav == "overview" %} aria-current="page"{% endif %}>{% call ui::icon("grid") %}{% endcall %}Overview</a>
       <a href="/admin/apps"{% if shell.nav == "apps" %} aria-current="page"{% endif %}>{% call ui::icon("activity") %}{% endcall %}Apps</a>
       <a href="/admin/groups"{% if shell.nav == "groups" %} aria-current="page"{% endif %}>{% call ui::icon("folder") %}{% endcall %}Groups</a>
+      <a href="/admin/maintenance"{% if shell.nav == "maintenance" %} aria-current="page"{% endif %}>{% call ui::icon("wrench") %}{% endcall %}Maintenance</a>
+      <a href="/admin/reports"{% if shell.nav == "reports" %} aria-current="page"{% endif %}>{% call ui::icon("chart") %}{% endcall %}Reports</a>
       <span class="label nav-label">Alerting</span>
       <a href="/admin/alerts"{% if shell.nav == "alerts" %} aria-current="page"{% endif %}>{% call ui::icon("bell") %}{% endcall %}Alerts{% if shell.active_alerts > 0 %}<span class="badge" title="Active alerts">{{ shell.active_alerts }}</span>{% endif %}</a>
       <a href="/admin/incidents"{% if shell.nav == "incidents" %} aria-current="page"{% endif %}>{% call ui::icon("zap") %}{% endcall %}Incidents{% if shell.open_incidents > 0 %}<span class="badge badge-warn" title="Open incidents">{{ shell.open_incidents }}</span>{% endif %}</a>
+      <a href="/admin/oncall"{% if shell.nav == "oncall" %} aria-current="page"{% endif %}>{% call ui::icon("calendar") %}{% endcall %}On-call</a>
       <a href="/admin/channels"{% if shell.nav == "channels" %} aria-current="page"{% endif %}>{% call ui::icon("send") %}{% endcall %}Notifications</a>
+      {% endif %}
+      {% if shell.is_admin %}
       <span class="label nav-label">Instance</span>
+      <a href="/admin/status-pages"{% if shell.nav == "status_pages" %} aria-current="page"{% endif %}>{% call ui::icon("globe") %}{% endcall %}Status pages</a>
+      <a href="/admin/users"{% if shell.nav == "users" %} aria-current="page"{% endif %}>{% call ui::icon("users") %}{% endcall %}Users</a>
+      <a href="/admin/audit"{% if shell.nav == "audit" %} aria-current="page"{% endif %}>{% call ui::icon("list") %}{% endcall %}Audit log</a>
+      <a href="/admin/backup"{% if shell.nav == "backup" %} aria-current="page"{% endif %}>{% call ui::icon("archive") %}{% endcall %}Backup</a>
       <a href="/admin/settings"{% if shell.nav == "settings" %} aria-current="page"{% endif %}>{% call ui::icon("sliders") %}{% endcall %}Settings</a>
       {% endif %}
+      <span class="label nav-label">You</span>
       <a href="/account"{% if shell.nav == "account" %} aria-current="page"{% endif %}>{% call ui::icon("user") %}{% endcall %}Account</a>
       <a href="/">{% call ui::icon("external") %}{% endcall %}Status page</a>
     </nav>
     <div class="sidebar-foot">
-      <span class="who mono small ellipsis" title="{{ shell.email }}">{{ shell.email }}</span>
+      <span class="who mono small ellipsis" title="{{ shell.email }} · {{ shell.role }}">{{ shell.email }}<span class="faint"> · {{ shell.role }}</span></span>
       <form method="post" action="/logout"><button class="btn-icon" type="submit" title="Sign out" aria-label="Sign out">{% call ui::icon("logout") %}{% endcall %}</button></form>
     </div>
   </aside>
