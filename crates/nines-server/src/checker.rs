@@ -116,10 +116,28 @@ async fn run(app: &DueApp, clients: &Clients) -> Option<Outcome> {
     Some(out)
 }
 
+/// Tolérance : un échec n'est une panne qu'au `alert_after`-ième de suite. Avant, il est
+/// enregistré « degraded » (disponible, sans alerte) avec sa cause, pour ne pas afficher de faux
+/// « Down » sur un raté isolé.
+fn confirm(status: Status, error: Option<&str>, failures_before: u32, alert_after: u8) -> (Status, Option<String>) {
+    let nth = failures_before + 1;
+    if status != Status::Down || nth >= u32::from(alert_after) {
+        return (status, error.map(str::to_owned));
+    }
+    let cause = error.unwrap_or("check failed");
+    (Status::Degraded, Some(format!("unconfirmed failure {nth}/{alert_after}: {cause}")))
+}
+
 pub async fn record(pool: &MySqlPool, app_id: u64, out: &Outcome) -> Result<(), sqlx::Error> {
     let instance = &settings::load(pool).await?.instance_name;
-    let status = out.status.as_str();
     let mut tx = pool.begin().await?;
+    let (failures, alert_after): (u32, u8) =
+        sqlx::query_as("SELECT consecutive_failures, alert_after FROM apps WHERE id = ? FOR UPDATE")
+            .bind(app_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let (shown, error) = confirm(out.status, out.error.as_deref(), failures, alert_after);
+    let status = shown.as_str();
     sqlx::query(
         "INSERT INTO checks (app_id, status, http_status, latency_ms, metric, error) VALUES (?, ?, ?, ?, ?, ?)",
     )
@@ -128,7 +146,7 @@ pub async fn record(pool: &MySqlPool, app_id: u64, out: &Outcome) -> Result<(), 
     .bind(out.http_status)
     .bind(out.latency_ms)
     .bind(out.metric)
-    .bind(&out.error)
+    .bind(&error)
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -142,7 +160,7 @@ pub async fn record(pool: &MySqlPool, app_id: u64, out: &Outcome) -> Result<(), 
     .bind(app_id)
     .execute(&mut *tx)
     .await?;
-    // Dégradé = disponible : pas d'alerte, mais la raison reste visible dans l'historique.
+    // Dégradé = disponible. L'alerting compte l'échec réel (non confirmé compris) pour atteindre le seuil.
     let check = alerts::CheckResult {
         up: out.status != Status::Down,
         http_status: out.http_status,
@@ -151,4 +169,23 @@ pub async fn record(pool: &MySqlPool, app_id: u64, out: &Outcome) -> Result<(), 
     };
     alerts::on_check(&mut tx, app_id, instance, &check).await?;
     tx.commit().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failures_are_confirmed_at_alert_after() {
+        let (s, e) = confirm(Status::Down, Some("refused"), 0, 3);
+        assert_eq!(s, Status::Degraded);
+        assert_eq!(e.as_deref(), Some("unconfirmed failure 1/3: refused"));
+        assert_eq!(confirm(Status::Down, Some("refused"), 1, 3).0, Status::Degraded);
+        assert_eq!(confirm(Status::Down, Some("refused"), 2, 3).0, Status::Down, "third in a row is down");
+        assert_eq!(confirm(Status::Down, Some("refused"), 7, 3).0, Status::Down, "stays down");
+        assert_eq!(confirm(Status::Down, None, 0, 1).0, Status::Down, "alert_after 1: no tolerance");
+        let (s, e) = confirm(Status::Degraded, Some("slow"), 0, 3);
+        assert_eq!((s, e.as_deref()), (Status::Degraded, Some("slow")), "real degraded is untouched");
+        assert_eq!(confirm(Status::Up, None, 2, 3).0, Status::Up);
+    }
 }

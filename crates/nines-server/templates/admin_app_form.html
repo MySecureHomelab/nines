@@ -94,7 +94,7 @@
   <label class="field" data-for-type="http tls tcp ping dns"><span>Degraded above (ms) <em class="faint">optional</em></span><span class="input"><input type="number" name="degraded_ms" value="{{ f.degraded_ms }}" min="0" max="60000" placeholder="Off"></span>
     <small class="faint">Slower answers count as degraded: still available, no alert, visible on status pages.</small></label>
   <label class="field"><span>Alert after</span><span class="input"><input type="number" name="alert_after" value="{{ f.alert_after }}" min="1" max="20" required><span class="faint small">consecutive failures</span></span>
-    <small class="faint">Filters out one-off blips: notifications go out only after this many failed checks in a row.</small></label>
+    <small class="faint">Failure tolerance: the app is down, and notified, only after this many failed checks in a row. Earlier failures show as degraded, without downtime.</small></label>
   <label class="field"><span>Auto-declare incident</span><span class="input"><select name="auto_incident">
       {% for (v, l) in [("off", "Off · alerts only"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("critical", "Critical")] %}<option value="{{ v }}"{% if f.auto_incident == *v %} selected{% endif %}>{{ l }}</option>{% endfor %}
     </select></span>

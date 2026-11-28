@@ -6,14 +6,28 @@
 | --- | --- | --- | --- |
 | `unknown` | The app has never been checked. | Pending (grey) | `-1` |
 | `up` | The last check was `up`. | Operational | `1` |
-| `degraded` | The last check was `degraded`. | Degraded (amber) | `-1` |
-| `down` | The last check was `down`. | Down (red) | `0` |
+| `degraded` | The last check was `degraded`, or failed without being confirmed yet (see below). | Degraded (amber) | `1` |
+| `down` | The last check was `down`: a failure confirmed by `alert_after` failures in a row. | Down (red) | `0` |
 | paused | `enabled` is false. The app keeps its last status but is hidden from status pages and badges. | not shown | `-1` |
 | maintenance | The app is in an active [maintenance window](Maintenance). Display only: checks keep their real status. | Maintenance (blue) | real status |
 
 `degraded` counts as **available** everywhere: uptime, SLA, `apps up` counters,
 and alerting (a degraded check resets the consecutive failure counter and
 resolves an open alert).
+
+### Failure tolerance
+
+A failed check is a **down** only once it is confirmed: when it is the
+`alert_after`-th failure in a row (2 by default). Before that it is stored as
+`degraded` with the message `unconfirmed failure N/M: <cause>`, so a single
+blip never shows "Down" on a status page nor lowers the uptime. Unconfirmed
+failures still count towards `alert_after`; the confirming check and the next
+ones are `down` until the app recovers. Earlier unconfirmed checks are not
+rewritten, so downtime starts at the confirmation. With `alert_after: 1` there
+is no tolerance.
+
+`retries` is the other, shorter tolerance: it re-runs a failed check within
+the same run (1 second apart) before it counts as a failure at all.
 
 ## Uptime
 

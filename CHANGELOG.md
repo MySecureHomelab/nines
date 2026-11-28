@@ -8,6 +8,12 @@ publishes it.
 
 ## [Unreleased]
 
+### Changed
+- Failure tolerance: a failed check only marks the app down once it is the
+  `alert_after`-th failure in a row. Earlier failures are recorded as
+  `degraded` ("unconfirmed failure N/M"), so a single blip no longer shows
+  "Down" on status pages nor lowers the uptime.
+
 ## [1.0.0] - 2026-11-28
 
 First stable release. The API (`openapi.yaml`), the label and annotation

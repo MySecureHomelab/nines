@@ -13,8 +13,10 @@ check down ── failures = alert_after ──> alert opens ──> "down" noti
 check up or degraded ──────────────────> alert resolves ──> "up" notifications
 ```
 
-1. Each `down` check increments the app's consecutive failure counter; an `up` or
-   `degraded` check resets it to 0. With `retries`, a check is `down` only after
+1. Each failed check increments the app's consecutive failure counter, including
+   the unconfirmed ones shown as `degraded` (see
+   [failure tolerance](Status-and-Uptime#failure-tolerance)); an `up` check, or a
+   check degraded for another reason (slow, certificate), resets it to 0. With `retries`, a check is `down` only after
    all its attempts fail (see [Monitors](Monitors#common-fields)).
 2. When the counter reaches `alert_after` (default 2) and the app has no open
    alert, an alert opens with the failure message as its **cause**, and a `down`

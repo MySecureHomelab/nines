@@ -30,7 +30,7 @@ fields.
 | `retries` | `0` | 0 to 5 | Extra attempts, 1 second apart, when an attempt is `down`. The check is `down` only if every attempt is. Ignored by heartbeat. |
 | `degraded_ms` | `0` | 0 to 60000 | Latency above this marks the check `degraded`. `0` disables it. |
 | `expected_status` | `200` | 100 to 599 | HTTP only: the accepted code when `config.accepted` is empty. |
-| `alert_after` | `2` | 1 to 20 | Consecutive `down` checks before an alert opens. See [Alerting](Alerting). |
+| `alert_after` | `2` | 1 to 20 | Consecutive failures before the app is `down` and an alert opens; earlier ones show as `degraded`. See [failure tolerance](Status-and-Uptime#failure-tolerance). |
 | `auto_incident` | `off` | `off`, `low`, `medium`, `high`, `critical` | Declare an incident of this severity when an alert opens. See [Incidents](Incidents#automatic-incidents). |
 
 ### Scheduling
@@ -48,7 +48,7 @@ Each run writes one check with a status:
 | --- | --- |
 | `up` | Every condition passed. |
 | `degraded` | The target answered, but something deserves attention: slow response, certificate close to expiry, packet loss, DNS answer changed. Counts as available: no alert, no downtime. |
-| `down` | A condition failed. Counts against uptime and towards `alert_after`. |
+| `down` | A condition failed `alert_after` times in a row. Counts against uptime. A failure not confirmed yet is stored as `degraded` (`unconfirmed failure N/M`). |
 
 A check also stores the HTTP status (HTTP only), the latency in ms, a free
 `metric` (days until certificate expiry for HTTP and TLS, packet loss percent for
