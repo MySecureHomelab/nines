@@ -11,7 +11,7 @@
 #   ADMIN_EMAIL=you@example.com
 services:
   nines:
-    image: ghcr.io/mysecurehomelab/nines:1.0.0
+    image: ghcr.io/mysecurehomelab/nines:1.1.0
     restart: unless-stopped
     depends_on:
       mariadb:

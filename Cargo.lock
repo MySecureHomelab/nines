@@ -2094,7 +2094,7 @@ checksum = "27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b"
 
 [[package]]
 name = "nines-cli"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -2105,7 +2105,7 @@ dependencies = [
 
 [[package]]
 name = "nines-server"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "actix-multipart",
  "actix-web",

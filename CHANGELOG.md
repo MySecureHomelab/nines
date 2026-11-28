@@ -8,26 +8,10 @@ publishes it.
 
 ## [Unreleased]
 
-### Changed
-- Interface polish across the admin and status pages:
-  - response time chart with crisp HTML axes and a tighter scale; the check
-    strip fills the width and shows degraded checks;
-  - selects and collapsible sections get chevrons, form rows align, short
-    numeric fields are grouped, labels are consistent;
-  - one type scale, three radii and two control heights as CSS tokens; colors
-    use `light-dark()`, so a theme can be forced;
-  - numeric columns aligned right, relative dates in one compact format with the
-    exact date on hover;
-  - one empty state component; consecutive identical checks and failures are
-    grouped with a count; readable failure causes (full message on hover);
-  - audit log shows readable actions and results; app pages show the SLA target
-    and a single metadata strip; group filters show counts;
-  - status pages: "Degraded performance" banner (also in the embed and JSON as
-    `degraded_performance`), legible navigation over the background, footer at
-    the bottom, compact gauge and 30-day bars on phones, page scroll kept over
-    the bars;
-  - embed: `?theme=light|dark`, and it now shows maintenance;
-  - one keyboard focus ring everywhere.
+## [1.1.0] - 2026-11-28
+
+The status page gains subscribers, monitors can run from several regions, alerting
+tools can declare incidents, and Kubernetes gets an operator and a Helm chart.
 
 ### Added
 - Status pages: click and drag across the uptime bars to see the uptime,
@@ -77,6 +61,25 @@ publishes it.
   `alert_after`-th failure in a row. Earlier failures are recorded as
   `degraded` ("unconfirmed failure N/M"), so a single blip no longer shows
   "Down" on status pages nor lowers the uptime.
+- Interface polish across the admin and status pages:
+  - response time chart with crisp HTML axes and a tighter scale; the check
+    strip fills the width and shows degraded checks;
+  - selects and collapsible sections get chevrons, form rows align, short
+    numeric fields are grouped, labels are consistent;
+  - one type scale, three radii and two control heights as CSS tokens; colors
+    use `light-dark()`, so a theme can be forced;
+  - numeric columns aligned right, relative dates in one compact format with the
+    exact date on hover;
+  - one empty state component; consecutive identical checks and failures are
+    grouped with a count; readable failure causes (full message on hover);
+  - audit log shows readable actions and results; app pages show the SLA target
+    and a single metadata strip; group filters show counts;
+  - status pages: "Degraded performance" banner (also in the embed and JSON as
+    `degraded_performance`), legible navigation over the background, footer at
+    the bottom, compact gauge and 30-day bars on phones, page scroll kept over
+    the bars;
+  - embed: `?theme=light|dark`, and it now shows maintenance;
+  - one keyboard focus ring everywhere.
 
 ## [1.0.0] - 2026-11-28
 
@@ -128,6 +131,7 @@ First release.
   metrics, multi-instance scheduling on one database.
 - JSON API described by `openapi.yaml`, documentation in the GitHub wiki.
 
-[Unreleased]: https://github.com/MySecureHomelab/nines/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/MySecureHomelab/nines/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/MySecureHomelab/nines/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/MySecureHomelab/nines/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/MySecureHomelab/nines/releases/tag/v0.1.0
