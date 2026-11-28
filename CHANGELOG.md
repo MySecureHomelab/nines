@@ -13,6 +13,12 @@ publishes it.
   token: login, status (exit code 1 when an app is down), apps, incidents,
   alerts, backup and raw API calls, with `--json` output. Shipped in the Docker
   image.
+- Auto-discovery: `nines agent docker` reads `nines.*` container labels and
+  `nines agent kubernetes` reads `nines.io/*` annotations of Ingresses,
+  HTTPRoutes and Services, and sync them through the new `POST /api/sync`.
+  Sync only creates and updates monitors, never deletes them; declared apps
+  show their source and last declaration in the admin. Deployment examples in
+  `deploy/`.
 
 ## [0.1.0] - 2026-11-28
 

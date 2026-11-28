@@ -9,6 +9,7 @@
     <a class="back small" href="/admin/apps">{% call ui::icon("back") %}{% endcall %}Apps</a>
     <h1 class="title-row">{{ app.name }} {% call ui::pill(status) %}{% endcall %}</h1>
     <p class="mono muted small ellipsis">{% if app.check_type == "http" %}<a href="{{ app.url }}" target="_blank" rel="noopener noreferrer">{{ app.url }}</a>{% else if app.check_type == "heartbeat" %}push{% else %}{{ app.url }}{% endif %} · {{ group }} · {{ app.check_type }}{% if app.retries > 0 %} · {{ app.retries }} retries{% endif %}</p>
+    {% if let Some(src) = app.source %}<p class="managed small"><span class="chip-managed">managed by {{ src }}</span>{% if let Some(seen) = app.last_seen_at %}<span class="faint mono">last declared {{ seen.format("%Y-%m-%d %H:%M UTC") }}</span>{% endif %}</p>{% endif %}
   </div>
   {% if shell.can_edit %}<div class="actions">
     <a class="btn" href="/admin/incidents/new?app={{ app.id }}">{% call ui::icon("zap") %}{% endcall %}Declare incident</a>

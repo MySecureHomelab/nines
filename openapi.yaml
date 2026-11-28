@@ -60,6 +60,8 @@ tags:
   - name: Reports
   - name: Backup
   - name: Settings
+  - name: Discovery
+    description: Monitors declared by agents (Docker labels, Kubernetes annotations). Add and update only.
   - name: Public
     description: Unauthenticated endpoints.
 security:
@@ -1212,6 +1214,35 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  # ---------------------------------------------------------------- Discovery
+  /api/sync:
+    post:
+      tags: [Discovery]
+      operationId: syncSource
+      summary: Sync the monitors declared by one source
+      description: |
+        Minimum role: editor. Send everything one agent declares. Monitors are matched by
+        `source` and `external_id`: missing ones are created, changed ones updated. Nothing is
+        ever deleted: monitors no longer declared are kept, keep being checked, and are listed
+        in `missing`. Undeclared fields keep their current value (or the default on creation);
+        a pause set in the admin is kept. An invalid monitor is reported in `errors` and does
+        not block the others. At most 1000 monitors per call.
+      x-min-role: editor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SyncRequest' }
+      responses:
+        '200':
+          description: Sync result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   # ---------------------------------------------------------------- Settings
   /api/settings:
     get:
@@ -1527,6 +1558,62 @@ components:
     CheckType:
       type: string
       enum: [http, tls, tcp, ping, dns, heartbeat]
+    SyncRequest:
+      type: object
+      required: [source]
+      properties:
+        source:
+          type: string
+          pattern: '^[A-Za-z0-9:._/-]{1,128}$'
+          examples: ['docker:host-1', 'k8s:prod']
+        monitors:
+          type: array
+          maxItems: 1000
+          items: { $ref: '#/components/schemas/SyncMonitor' }
+    SyncMonitor:
+      type: object
+      required: [external_id, name]
+      properties:
+        external_id: { type: string, minLength: 1, maxLength: 255, examples: ['shop/api/default'] }
+        name: { type: string, minLength: 1, maxLength: 128 }
+        group: { type: string, description: Group name, created when missing. }
+        check_type: { allOf: [{ $ref: '#/components/schemas/CheckType' }], default: http }
+        target: { type: string, default: '', description: 'URL, host:port, host or domain name.' }
+        config: { $ref: '#/components/schemas/MonitorConfig' }
+        public: { type: boolean }
+        public_name: { type: string }
+        description: { type: string }
+        expected_status: { type: integer }
+        interval_seconds: { type: integer }
+        timeout_seconds: { type: integer }
+        retries: { type: integer }
+        degraded_ms: { type: integer }
+        alert_after: { type: integer }
+        auto_incident: { type: string, enum: ['off', low, medium, high, critical] }
+    SyncResult:
+      type: object
+      properties:
+        source: { type: string }
+        created:
+          type: array
+          items: { type: object, properties: { id: { type: integer, format: int64 }, external_id: { type: string } } }
+        updated:
+          type: array
+          items: { type: object, properties: { id: { type: integer, format: int64 }, external_id: { type: string } } }
+        unchanged: { type: integer }
+        errors:
+          type: array
+          items: { type: object, properties: { external_id: { type: string }, error: { type: string } } }
+        missing:
+          type: array
+          description: Monitors of this source no longer declared. Kept, not deleted.
+          items:
+            type: object
+            properties:
+              id: { type: integer, format: int64 }
+              name: { type: string }
+              external_id: { type: string }
+              last_seen_at: { type: [string, 'null'], format: date-time }
     MonitorConfig:
       type: object
       description: |
@@ -1630,6 +1717,9 @@ components:
       properties:
         id: { $ref: '#/components/schemas/Id' }
         group_id: { type: [integer, 'null'], format: int64 }
+        source: { type: [string, 'null'], description: 'Agent that declares the app (auto-discovery), null when created by hand.' }
+        external_id: { type: [string, 'null'] }
+        last_seen_at: { type: [string, 'null'], format: date-time, description: Last time the source declared it. }
         name: { type: string }
         public_name: { type: [string, 'null'], description: Name shown on status pages. }
         description: { type: [string, 'null'] }

@@ -60,6 +60,8 @@ Each run takes the URL and token from, in order: `--url` / `--token`, the
 | `nines alerts ack ID` | Acknowledge an alert: stops escalation and reminders. |
 | `nines backup export [-o FILE]` | Export the configuration (stdout by default). |
 | `nines backup import FILE` | Import a backup (creates what does not exist). |
+| `nines agent docker [--source S] [--interval N] [--once]` | Sync monitors declared in Docker labels, see [Auto-discovery](Auto-Discovery). |
+| `nines agent kubernetes [--source S] [--namespace NS] [--api-server URL] [--once]` | Sync monitors declared in Kubernetes annotations. |
 | `nines api METHOD PATH [-d DATA]` | Raw call to any endpoint; prints the JSON response. |
 
 Add `--json` to any command to print the raw API response instead of a table,

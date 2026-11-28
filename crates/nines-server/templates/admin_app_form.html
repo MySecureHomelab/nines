@@ -10,6 +10,7 @@
 </header>
 <form class="panel form" method="post" action="{% if let Some(id) = edit_id %}/admin/apps/{{ id }}/edit{% else %}/admin/apps/new{% endif %}">
   {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  {% if let Some(src) = managed %}<p class="note small">This app is declared by <code>{{ src }}</code>. Fields set in its labels or annotations are written back at the next sync; pausing it here is kept.</p>{% endif %}
   <div class="grid-2">
     <label class="field"><span>Name</span><span class="input"><input name="name" value="{{ f.name }}" maxlength="128" placeholder="API, Website, …" required autofocus></span></label>
     <label class="field"><span>Group</span><span class="input"><select name="group_id">

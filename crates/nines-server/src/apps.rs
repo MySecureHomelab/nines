@@ -115,6 +115,10 @@ pub async fn delete_group(
 pub struct App {
     pub id: u64,
     pub group_id: Option<u64>,
+    /// Agent qui déclare l'app (`docker:host-1`, `k8s:prod`), None si créée à la main.
+    pub source: Option<String>,
+    pub external_id: Option<String>,
+    pub last_seen_at: Option<DateTime<Utc>>,
     pub name: String,
     pub public_name: Option<String>,
     pub description: Option<String>,
@@ -144,7 +148,7 @@ pub struct App {
 macro_rules! app_select {
     ($tail:literal) => {
         concat!(
-            "SELECT id, group_id, name, public_name, description, public, enabled, CAST(check_type AS CHAR) AS check_type, url,
+            "SELECT id, group_id, source, external_id, last_seen_at, name, public_name, description, public, enabled, CAST(check_type AS CHAR) AS check_type, url,
              expected_status, interval_seconds, timeout_seconds, alert_after,
              CAST(auto_incident AS CHAR) AS auto_incident, config AS config_blob, retries, degraded_ms,
              last_push_at, cert_expires_at, dns_last, CAST(status AS CHAR) AS status,
@@ -326,6 +330,14 @@ pub async fn fetch_app(pool: &MySqlPool, id: u64) -> ApiResult<App> {
     Ok(sqlx::query_as(app_select!("WHERE id = ?"))
         .bind(id)
         .fetch_one(pool)
+        .await?)
+}
+
+pub async fn fetch_external(pool: &MySqlPool, source: &str, external_id: &str) -> ApiResult<Option<App>> {
+    Ok(sqlx::query_as(app_select!("WHERE source = ? AND external_id = ?"))
+        .bind(source)
+        .bind(external_id)
+        .fetch_optional(pool)
         .await?)
 }
 

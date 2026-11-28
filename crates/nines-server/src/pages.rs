@@ -1146,6 +1146,7 @@ impl AppForm {
 #[template(path = "admin_app_form.html")]
 struct AppFormPage {
     shell: Shell,
+    managed: Option<String>,
     kinds: &'static [crate::monitors::Kind],
     methods: &'static [&'static str],
     record_types: &'static [&'static str],
@@ -1209,8 +1210,17 @@ async fn app_form_page(
 ) -> PageResult {
     let selected = f.group_id.parse::<u64>().ok();
     let kind = crate::monitors::kind(&f.check_type).unwrap_or(&crate::monitors::KINDS[0]);
+    let managed = match edit_id {
+        Some(id) => sqlx::query_scalar("SELECT source FROM apps WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?
+            .flatten(),
+        None => None,
+    };
     let page = AppFormPage {
         shell: shell(pool, user, "apps").await?,
+        managed,
         kinds: crate::monitors::KINDS,
         methods: crate::monitors::METHODS,
         record_types: crate::monitors::RECORD_TYPES,

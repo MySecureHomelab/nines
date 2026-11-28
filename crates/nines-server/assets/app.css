@@ -678,3 +678,6 @@ details.group:not([open]) > summary h2::after { content: "▸"; }
 @media (max-width: 720px) { .kinds { grid-template-columns: 1fr 1fr; } }
 .push-panel { display: grid; gap: 10px; }
 .push-url { display: block; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r); background: var(--inset); font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.managed { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.chip-managed { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 4px; background: var(--chip); color: var(--muted); font: 500 12px/1 var(--mono); }
+.note { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r); background: var(--inset); color: var(--muted); }

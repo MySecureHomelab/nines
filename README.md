@@ -41,6 +41,17 @@
 
 Each monitor has an interval and a timeout. It can retry quickly before a failure counts, and it can have a latency threshold. A check is **up**, **degraded** (still available and shown, but no alert) or **down**. Raw checks are kept for a retention period; daily rollups are kept forever.
 
+### Auto-discovery
+
+Declare monitors next to your services, in Docker labels or Kubernetes annotations (Ingress, HTTPRoute, Service). An agent syncs them to nines. It only adds and updates: a container or Ingress removed by mistake keeps its monitor, which goes down and alerts.
+
+```yaml
+labels:
+  nines.enable: "true"
+  nines.target: "https://api.example.com/health"
+  nines.config.keyword: "ok"
+```
+
 ### Alerting and on-call
 
 - An alert opens after *N* consecutive failures. It notifies **once on failure and once on recovery**, so a flapping service does not flood anyone.
@@ -162,7 +173,7 @@ The [wiki](https://github.com/MySecureHomelab/nines/wiki) covers every feature i
 | Getting started | Monitoring and alerting | Communication | Access and operations |
 | --- | --- | --- | --- |
 | [Installation](https://github.com/MySecureHomelab/nines/wiki/Installation) | [Monitors](https://github.com/MySecureHomelab/nines/wiki/Monitors) | [Incidents](https://github.com/MySecureHomelab/nines/wiki/Incidents) | [Users and roles](https://github.com/MySecureHomelab/nines/wiki/Users-and-Roles) |
-| [Configuration](https://github.com/MySecureHomelab/nines/wiki/Configuration) | [Status and uptime](https://github.com/MySecureHomelab/nines/wiki/Status-and-Uptime) | [Maintenance](https://github.com/MySecureHomelab/nines/wiki/Maintenance) | [Authentication](https://github.com/MySecureHomelab/nines/wiki/Authentication) |
+| [Configuration](https://github.com/MySecureHomelab/nines/wiki/Configuration) | [Auto-discovery](https://github.com/MySecureHomelab/nines/wiki/Auto-Discovery) · [Status and uptime](https://github.com/MySecureHomelab/nines/wiki/Status-and-Uptime) | [Maintenance](https://github.com/MySecureHomelab/nines/wiki/Maintenance) | [Authentication](https://github.com/MySecureHomelab/nines/wiki/Authentication) |
 | [Troubleshooting](https://github.com/MySecureHomelab/nines/wiki/Troubleshooting) | [Alerting](https://github.com/MySecureHomelab/nines/wiki/Alerting) | [Status pages](https://github.com/MySecureHomelab/nines/wiki/Status-Pages) | [Audit log](https://github.com/MySecureHomelab/nines/wiki/Audit-Log) |
 | [Security](https://github.com/MySecureHomelab/nines/wiki/Security) | [Notification channels](https://github.com/MySecureHomelab/nines/wiki/Notification-Channels) | | [SLA reports](https://github.com/MySecureHomelab/nines/wiki/SLA-Reports) |
 | [Multi-instance](https://github.com/MySecureHomelab/nines/wiki/Multi-Instance) | [On-call](https://github.com/MySecureHomelab/nines/wiki/On-Call) | | [Backup and restore](https://github.com/MySecureHomelab/nines/wiki/Backup-and-Restore) |
@@ -187,6 +198,7 @@ cargo clippy -p nines-server
 | `crates/nines-server/migrations` | SQL migrations (`NNNN_name.sql`), embedded at build time and applied at start-up |
 | `crates/nines-server/templates` | Server-rendered pages (askama) |
 | `crates/nines-server/assets` | CSS and dependency-free JavaScript |
+| `deploy/` | Agent deployment examples: Docker Compose, Kubernetes manifest with RBAC |
 | `wiki/` | Documentation, mirrored to the GitHub wiki |
 | `openapi.yaml` | API specification |
 

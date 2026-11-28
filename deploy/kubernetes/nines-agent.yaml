@@ -1,0 +1,80 @@
+# nines Kubernetes agent: syncs the monitors declared in the `nines.io/*`
+# annotations of Ingresses, HTTPRoutes and Services. It only creates and updates
+# monitors, never deletes.
+#
+# 1. Create a token in nines (Account → API tokens, scope write, editor or admin role).
+# 2. kubectl create namespace nines
+#    kubectl -n nines create secret generic nines-agent \
+#      --from-literal=NINES_URL=https://status.example.com --from-literal=NINES_TOKEN=nines_...
+# 3. kubectl apply -f nines-agent.yaml   (set --source to the name of this cluster)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nines-agent
+  namespace: nines
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nines-agent
+rules:
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list"]
+  # Only needed for `nines.io/auth-secret: <secret>/<key>` annotations. Prefer a
+  # namespaced Role on the namespaces that use it over this cluster-wide rule.
+  # - apiGroups: [""]
+  #   resources: ["secrets"]
+  #   verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nines-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nines-agent
+subjects:
+  - kind: ServiceAccount
+    name: nines-agent
+    namespace: nines
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nines-agent
+  namespace: nines
+  labels: { app: nines-agent }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: nines-agent }
+  template:
+    metadata:
+      labels: { app: nines-agent }
+    spec:
+      serviceAccountName: nines-agent
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: agent
+          image: ghcr.io/mysecurehomelab/nines:latest
+          command: ["nines", "agent", "kubernetes", "--source", "k8s:my-cluster", "--interval", "60"]
+          envFrom:
+            - secretRef: { name: nines-agent }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }

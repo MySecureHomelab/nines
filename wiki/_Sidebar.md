@@ -6,6 +6,7 @@
 
 **Monitoring**
 - [Monitors](Monitors)
+- [Auto-discovery](Auto-Discovery)
 - [Status and uptime](Status-and-Uptime)
 
 **Alerting**

@@ -17,6 +17,7 @@ mod auth;
 mod channels;
 mod checker;
 mod crypto;
+mod discovery;
 mod error;
 mod i18n;
 mod incidents;
@@ -282,6 +283,7 @@ async fn main() -> std::io::Result<()> {
                     .route("/backup", web::post().to(ops::api_import))
                     .route("/settings", web::get().to(settings::get_settings))
                     .route("/settings", web::put().to(settings::put_settings))
+                    .route("/sync", web::post().to(discovery::api_sync))
                     .default_service(web::to(|| async {
                         Err::<HttpResponse, _>(error::ApiError::NotFound)
                     })),

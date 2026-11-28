@@ -1,4 +1,6 @@
 //! `nines` : client en ligne de commande de l'API nines (token API, idéalement admin).
+mod agent;
+
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -8,7 +10,7 @@ use clap::{Args, Parser, Subcommand};
 use reqwest::Method;
 use serde_json::{Value, json};
 
-type R<T> = Result<T, String>;
+pub(crate) type R<T> = Result<T, String>;
 
 #[derive(Parser)]
 #[command(name = "nines", version, about = "Command-line client for the nines API")]
@@ -51,6 +53,10 @@ enum Cmd {
     /// Configuration backup.
     #[command(subcommand)]
     Backup(BackupCmd),
+    /// Discovery agents: sync monitors declared in Docker labels or Kubernetes annotations.
+    /// They only create and update monitors, never delete them.
+    #[command(subcommand)]
+    Agent(AgentCmd),
     /// Raw API call: `nines api GET apps`, `nines api PATCH apps/3 -d '{"enabled":false}'`.
     /// A path without a leading `/` is relative to /api/.
     Api {
@@ -59,6 +65,44 @@ enum Cmd {
         /// JSON body, `@file` to read a file, or `-` for stdin.
         #[arg(short, long)]
         data: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum AgentCmd {
+    /// Read `nines.*` labels of the containers of a Docker host.
+    Docker {
+        /// Source name shown in nines (default docker:<hostname>).
+        #[arg(long)]
+        source: Option<String>,
+        /// Docker endpoint (default DOCKER_HOST, then unix:///var/run/docker.sock).
+        #[arg(long)]
+        docker_host: Option<String>,
+        /// Seconds between two syncs.
+        #[arg(long, default_value_t = 60)]
+        interval: u64,
+        /// Sync once and exit.
+        #[arg(long)]
+        once: bool,
+    },
+    /// Read `nines.io/*` annotations of Ingresses, HTTPRoutes and Services.
+    Kubernetes {
+        /// Source name shown in nines.
+        #[arg(long, default_value = "k8s:cluster")]
+        source: String,
+        /// Only this namespace (default all).
+        #[arg(long)]
+        namespace: Option<String>,
+        /// API server URL outside the cluster, e.g. http://127.0.0.1:8001 with `kubectl proxy`.
+        #[arg(long)]
+        api_server: Option<String>,
+        /// Bearer token for --api-server.
+        #[arg(long, env = "KUBE_TOKEN", hide_env_values = true)]
+        kube_token: Option<String>,
+        #[arg(long, default_value_t = 60)]
+        interval: u64,
+        #[arg(long)]
+        once: bool,
     },
 }
 
@@ -218,7 +262,7 @@ fn save_config(url: &str, token: &str) -> R<PathBuf> {
 
 // ---------- Client ----------
 
-struct Client {
+pub(crate) struct Client {
     url: String,
     token: String,
     http: reqwest::blocking::Client,
@@ -234,7 +278,7 @@ impl Client {
         Ok(Self { url: url.trim_end_matches('/').to_owned(), token, http })
     }
 
-    fn call(&self, method: Method, path: &str, body: Option<Value>) -> R<Value> {
+    pub(crate) fn call(&self, method: Method, path: &str, body: Option<Value>) -> R<Value> {
         let path = if path.starts_with('/') { path.to_owned() } else { format!("/api/{path}") };
         let mut req = self.http.request(method, format!("{}{path}", self.url)).bearer_auth(&self.token);
         if let Some(b) = body {
@@ -471,6 +515,24 @@ fn run(cli: Cli) -> R<ExitCode> {
                     let created = v["created"].as_object().map(|m| m.iter().map(|(k, n)| format!("{n} {k}")).collect::<Vec<_>>().join(", ")).unwrap_or_default();
                     println!("Imported: {}.", if created.is_empty() { "nothing new".into() } else { created });
                 });
+            }
+        },
+        Cmd::Agent(a) => match a {
+            AgentCmd::Docker { source, docker_host, interval, once } => {
+                let run = agent::Run { source: source.unwrap_or_else(agent::default_docker_source), interval: interval.max(5), once };
+                let docker = agent::Docker::connect(docker_host)?;
+                if !run.once {
+                    println!("[{}] watching Docker, syncing every {}s", run.source, run.interval);
+                }
+                agent::sync_loop(&c, &run, &|| docker.collect())?;
+            }
+            AgentCmd::Kubernetes { source, namespace, api_server, kube_token, interval, once } => {
+                let run = agent::Run { source, interval: interval.max(5), once };
+                let kube = agent::Kube::connect(api_server, kube_token, namespace)?;
+                if !run.once {
+                    println!("[{}] watching Kubernetes, syncing every {}s", run.source, run.interval);
+                }
+                agent::sync_loop(&c, &run, &|| kube.collect())?;
             }
         },
         Cmd::Api { method, path, data } => {

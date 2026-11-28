@@ -1,0 +1,23 @@
+# nines Docker agent: syncs the monitors declared in the `nines.*` labels of the
+# containers of this host. It only creates and updates monitors, never deletes.
+#
+#   NINES_URL=https://status.example.com NINES_TOKEN=nines_... \
+#     docker compose -f compose.agent.yml up -d
+#
+# The token needs the editor or admin role (Account → API tokens, scope write).
+services:
+  nines-agent:
+    image: ghcr.io/mysecurehomelab/nines:latest
+    command: ["nines", "agent", "docker", "--source", "docker:${NINES_SOURCE_HOST:-host-1}", "--interval", "60"]
+    restart: unless-stopped
+    environment:
+      NINES_URL: ${NINES_URL:?set NINES_URL}
+      NINES_TOKEN: ${NINES_TOKEN:?set NINES_TOKEN}
+      # Variables referenced by `nines.auth-secret-env` labels go here, e.g.:
+      # API_HEALTH_TOKEN: ${API_HEALTH_TOKEN}
+    volumes:
+      # Read access to the Docker API. For least privilege, put a socket proxy in
+      # front (only CONTAINERS=1) and set DOCKER_HOST=tcp://socket-proxy:2375 instead.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      disable: true

@@ -25,6 +25,7 @@ single Rust binary backed by MariaDB.
 | Area | Summary |
 | --- | --- |
 | [Monitors](Monitors) | Six check types: HTTP(S), TLS certificate, TCP port, ping (ICMP), DNS record and heartbeat (push). Per-type options, fast retries, a latency threshold for "degraded". |
+| [Auto-discovery](Auto-Discovery) | Monitors declared in Docker labels and Kubernetes annotations, synced by an agent. Add and update only: a removed resource keeps its monitor and alerts. |
 | [Status and uptime](Status-and-Uptime) | Up, degraded, down; uptime as the share of non-failed checks; daily rollups kept forever, raw checks purged after a retention period. |
 | [Alerting](Alerting) | An alert opens after N consecutive failures, notifies once on failure and once on recovery, escalates and repeats reminders until acknowledged. |
 | [Notification channels](Notification-Channels) | Slack, Discord, Teams, Telegram, Mattermost, Rocket.Chat, Google Chat, Matrix, Signal, PagerDuty, Opsgenie, Grafana OnCall, incident.io, ntfy, Gotify, Pushover, Email, Twilio SMS, signed Webhook, Apprise. Routing, filters, quiet hours, templates. |
