@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% import "ui.html" as ui %}
+{% block title %}{{ s.instance_name }} · Status{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="60"><meta name="description" content="{{ s.tagline }}">{% endblock %}
+{% block body_class %}public{% endblock %}
+{% block body %}
+<header class="hero">
+  {% if s.background != "none" %}<canvas class="dither" data-dither="{{ s.background }}" aria-hidden="true"></canvas>{% endif %}
+  <div class="hero-fade" aria-hidden="true"></div>
+  <div class="wrap hero-inner">
+    <nav class="topbar">
+      <a class="brand" href="/">{% include "logo.svg" %}<span>{{ s.instance_name }}</span></a>
+      <span class="mono faint small">Updated <time datetime="{{ updated_iso }}" data-rel>{{ updated }}</time></span>
+    </nav>
+    <div class="hero-grid">
+      <div class="hero-copy">
+        <span class="banner banner-{{ banner }}"><i class="pulse"></i>{{ banner_text }}</span>
+        <h1>{% if s.tagline.is_empty() %}{{ s.instance_name }} status{% else %}{{ s.tagline }}{% endif %}</h1>
+        <dl class="hero-stats">
+          <div><dt class="label">Services up</dt><dd>{{ apps_up }}<small>/{{ apps_total }}</small></dd></div>
+          <div><dt class="label">Avg response · 24h</dt><dd>{{ avg_latency }}</dd></div>
+        </dl>
+      </div>
+      <figure class="gauge-wrap">
+        {{ gauge|safe }}
+        <figcaption class="gauge-label"><strong>{{ uptime_30 }}</strong><span class="label">Uptime · 30d</span></figcaption>
+      </figure>
+    </div>
+  </div>
+</header>
+
+<main class="wrap public-main">
+  {% if groups.is_empty() %}
+  <section class="panel empty"><p>No services are monitored yet.</p></section>
+  {% endif %}
+  {% for g in groups %}
+  <section class="panel">
+    <header class="panel-head"><h2>{{ g.name }}</h2>{% call ui::pill(g.status) %}{% endcall %}</header>
+    {% for a in g.apps %}
+    <article class="svc">
+      <div class="svc-head">
+        <h3><i class="dot dot-{{ a.status }}"></i>{{ a.name }}</h3>
+        <span class="mono small">{{ a.uptime }} <span class="faint">· 30d</span></span>
+      </div>
+      {{ a.bars|safe }}
+      <div class="svc-axis mono faint small"><span>90 days ago</span><span>Today</span></div>
+    </article>
+    {% endfor %}
+  </section>
+  {% endfor %}
+  <ul class="legend mono small faint" aria-label="Legend">
+    <li><i class="sq b-up"></i>No downtime</li>
+    <li><i class="sq b-warn"></i>Partial</li>
+    <li><i class="sq b-down"></i>Outage</li>
+    <li><i class="sq b-none"></i>No data</li>
+  </ul>
+</main>
+<footer class="wrap footer mono small faint">
+  <span>Powered by nines</span>
+  <a href="/login">Sign in</a>
+</footer>
+{% endblock %}

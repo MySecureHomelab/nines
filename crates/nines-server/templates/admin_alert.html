@@ -1,0 +1,70 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% import "brands.html" as b %}
+{% block title %}Alert #{{ id }} · {{ shell.instance }}{% endblock %}
+{% block head %}{% if !resolved %}<meta http-equiv="refresh" content="20">{% endif %}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div class="min0">
+    <a class="back small" href="/admin/alerts">{% call ui::icon("back") %}{% endcall %}Alerts</a>
+    <h1 class="title-row">{{ app_name }} {% if resolved %}{% call ui::pill("resolved") %}{% endcall %}{% else if acked %}{% call ui::pill("acked") %}{% endcall %}{% else %}{% call ui::pill("active") %}{% endcall %}{% endif %}</h1>
+    <p class="mono muted small">Alert #{{ id }} · started {{ started_human }} · {% if resolved %}lasted{% else %}ongoing for{% endif %} {{ duration }}</p>
+  </div>
+  <div class="actions">
+    {% if !acked && !resolved %}
+    <form method="post" action="/admin/alerts/{{ id }}/ack"><button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}Acknowledge</button></form>
+    {% endif %}
+    <a class="btn" href="/admin/apps/{{ app_id }}">{% call ui::icon("activity") %}{% endcall %}Open app</a>
+  </div>
+</header>
+
+{% if !cause.is_empty() %}
+<section class="panel cause">
+  <span class="label">Cause</span>
+  <p class="mono">{{ cause }}</p>
+</section>
+{% endif %}
+
+<div class="split">
+  <section class="panel">
+    <header class="panel-head"><h2>Timeline</h2></header>
+    <ol class="timeline">
+      {% for t in timeline %}
+      <li class="tl-{{ t.tone }}">
+        <span class="tl-mark">{% if let Some(k) = t.kind %}{% call b::brand(k, "sm") %}{% endcall %}{% else %}<i></i>{% endif %}</span>
+        <div class="min0">
+          <p>{{ t.title }}</p>
+          {% if !t.detail.is_empty() %}<p class="mono muted small ellipsis" title="{{ t.detail }}">{{ t.detail }}</p>{% endif %}
+        </div>
+        <time class="mono faint small" datetime="{{ t.at_iso }}" data-rel>{{ t.at_human }}</time>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  <section class="panel">
+    <header class="panel-head"><h2>Checks</h2><span class="label">Around the incident</span></header>
+    <div class="dots-wrap">{{ dots|safe }}</div>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Result</th><th>HTTP</th><th>Detail</th><th>When</th></tr></thead>
+        <tbody>
+          {% for c in checks %}
+          <tr>
+            <td>{% call ui::pill(c.status) %}{% endcall %}</td>
+            <td class="mono">{{ c.http_status }}</td>
+            <td class="cell-wide"><span class="mono muted small ellipsis">{{ c.error }}</span></td>
+            <td class="mono faint small"><time datetime="{{ c.at_iso }}" data-rel>{{ c.at_human }}</time></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<section class="panel">
+  <header class="panel-head"><h2>Notifications</h2><span class="label">{{ deliveries.len() }} deliveries</span></header>
+  {% include "_deliveries.html" %}
+</section>
+{% endblock %}

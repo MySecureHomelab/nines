@@ -1,0 +1,188 @@
+// nines — petit JS sans dépendance : fonds tramés, dot-art, dates relatives, confirmations.
+(() => {
+  "use strict";
+
+  // Matrice de Bayer 8x8 normalisée : seuil de tramage ordonné par pixel.
+  const BAYER = [
+    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26,
+    12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
+    3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25,
+    15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+  ].map((v) => (v + 0.5) / 64);
+
+  const hash = (x, y) => { const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return s - Math.floor(s); };
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+  const mix = (c1, c2, t) => [c1[0] + (c2[0] - c1[0]) * t, c1[1] + (c2[1] - c1[1]) * t, c1[2] + (c2[2] - c1[2]) * t];
+  const ramp = (stops, t) => {
+    t = clamp(t);
+    const n = stops.length - 1, i = Math.min(n - 1, Math.floor(t * n));
+    return mix(stops[i], stops[i + 1], t * n - i);
+  };
+
+  // Chaque preset : (u, v, t) -> [intensité 0..1, couleur rgb]. u, v dans 0..1.
+  const PRESETS = {
+    aurora(u, v, t) {
+      const center = 0.92 - 0.95 * u + 0.06 * Math.sin(u * 5 + t * 0.6);
+      const d = v - center;
+      const core = Math.exp(-(d * d) / 0.006);
+      const glow = Math.exp(-(d * d) / 0.07) * 0.55;
+      const color = ramp([[70, 110, 255], [90, 220, 255], [255, 255, 255], [255, 170, 60], [255, 60, 60]], clamp(0.5 - d * 3.2));
+      return [core + glow * (0.7 + 0.3 * Math.sin(u * 13 + t)), color];
+    },
+    tide(u, v, t) {
+      const g = u * 0.55 + v * 0.75 + 0.06 * Math.sin(u * 6 - t * 0.8) * Math.cos(v * 4 + t * 0.5);
+      const i = smooth(0.35, 1.25, g);
+      return [i, ramp([[20, 50, 140], [40, 120, 220], [110, 220, 235], [235, 250, 255]], i)];
+    },
+    ember(u, v, t) {
+      const dx = u - 0.5, dy = v - 1.25;
+      const r = Math.sqrt(dx * dx * 0.6 + dy * dy);
+      const flicker = 0.05 * Math.sin(u * 22 + t * 2) * Math.sin(v * 9 - t);
+      const i = 1 - smooth(0.25, 1.1, r) + flicker;
+      return [i, ramp([[120, 20, 20], [230, 70, 30], [255, 170, 60], [255, 235, 180]], i)];
+    },
+    mono(u, v, t) {
+      const g = u * 0.7 + (1 - v) * 0.5 + 0.05 * Math.sin(v * 7 + t * 0.7);
+      const i = smooth(0.3, 1.25, g);
+      return [i * 0.85, [200, 200, 200]];
+    },
+  };
+
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function renderer(canvas, cell, shade) {
+    const ctx = canvas.getContext("2d");
+    let img = null;
+    const resize = () => {
+      const r = canvas.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.ceil(r.width / cell));
+      canvas.height = Math.max(1, Math.ceil(r.height / cell));
+      img = ctx.createImageData(canvas.width, canvas.height);
+    };
+    const draw = (t) => {
+      const { width: w, height: h } = canvas;
+      const data = img.data;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const [i, c] = shade(x / w, y / h, t, x, y, w, h);
+          const k = (y * w + x) * 4;
+          if (i > BAYER[(y & 7) * 8 + (x & 7)]) {
+            data[k] = c[0]; data[k + 1] = c[1]; data[k + 2] = c[2]; data[k + 3] = 255;
+          } else {
+            data[k + 3] = 0;
+          }
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    };
+    return { resize, draw };
+  }
+
+  // Animation lente (~12 fps), en pause quand l'onglet est caché ou si l'utilisateur réduit les animations.
+  function animate(canvas, cell, shade, still) {
+    const r = renderer(canvas, cell, shade);
+    r.resize();
+    r.draw(0);
+    new ResizeObserver(() => { r.resize(); r.draw(performance.now() / 1000); }).observe(canvas);
+    if (still || reduceMotion) return;
+    let last = 0;
+    const tick = (now) => {
+      if (!document.hidden && now - last > 80) { last = now; r.draw(now / 1000); }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  document.querySelectorAll("canvas[data-dither]").forEach((c) => {
+    const preset = PRESETS[c.dataset.dither];
+    if (preset) animate(c, c.hasAttribute("data-static") ? 3 : 4, preset, c.hasAttribute("data-static"));
+  });
+
+  // Dot-art de la page d'auth : colonnes cylindriques ombrées, lumière qui balaie lentement.
+  const PILLARS = [
+    { x: 0.18, r: 0.05, top: 0.06, ruin: 0.18 },
+    { x: 0.5, r: 0.04, top: 0.2, ruin: 0.3 },
+    { x: 0.8, r: 0.046, top: 0.02, ruin: 0.12 },
+  ];
+  function pillars(u, v, t, x, y, w, h) {
+    const aspect = w / h;
+    const light = 0.35 * Math.sin(t * 0.25);
+    const n0 = hash(x, y);
+    let best = 0;
+    for (const p of PILLARS) {
+      const r0 = p.r / aspect;
+      const dx = u - p.x;
+      // Poussière : points épars autour du sommet en ruine.
+      if (v > p.top - 0.05 && v < p.top + p.ruin && Math.abs(dx) < r0 * 2.2) {
+        const near = 1 - Math.abs(dx) / (r0 * 2.2);
+        if (n0 > 0.985 - 0.02 * near) best = Math.max(best, 0.9);
+      }
+      if (v < p.top || v > 0.97) continue;
+      const capital = v < p.top + 0.03 ? 1.45 : v < p.top + 0.045 ? 1.2 : 1;
+      const base = v > 0.94 ? 1.4 : v > 0.925 ? 1.18 : 1;
+      const r = r0 * Math.max(capital, base);
+      const n = dx / r;
+      if (Math.abs(n) >= 1) continue;
+      let s = Math.sqrt(1 - n * n) * (0.66 - 0.4 * (n - light));
+      if (capital === 1 && base === 1) s *= 0.72 + 0.28 * Math.cos(n * Math.PI * 8);
+      // Érosion : en haut du fût les points disparaissent au hasard, de plus en plus vers le sommet.
+      const ruin = smooth(p.top + p.ruin, p.top, v);
+      if (n0 < ruin * 0.85) continue;
+      best = Math.max(best, s * (0.5 + 0.5 * smooth(1, 0.35, v)));
+    }
+    return [best, [210, 210, 210]];
+  }
+  document.querySelectorAll("canvas[data-pillars]").forEach((c) => animate(c, 3, pillars, false));
+
+  // Dates relatives ("il y a 12 s"), le texte absolu reste en title.
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" });
+  const relTimes = document.querySelectorAll("time[data-rel]");
+  function updateTimes() {
+    const now = Date.now();
+    relTimes.forEach((el) => {
+      const t = Date.parse(el.dateTime);
+      if (Number.isNaN(t)) return;
+      if (!el.title) el.title = el.textContent;
+      const s = Math.round((t - now) / 1000);
+      const abs = Math.abs(s);
+      el.textContent =
+        abs < 60 ? rtf.format(s, "second") :
+        abs < 3600 ? rtf.format(Math.round(s / 60), "minute") :
+        abs < 86400 ? rtf.format(Math.round(s / 3600), "hour") :
+        rtf.format(Math.round(s / 86400), "day");
+    });
+  }
+  if (relTimes.length) { updateTimes(); setInterval(updateTimes, 10000); }
+
+  // Filtre instantané des cartes (galerie des intégrations).
+  document.querySelectorAll("input[data-filter]").forEach((input) => {
+    const cards = [...document.querySelectorAll(input.dataset.filter)];
+    const empty = document.querySelector("[data-filter-empty]");
+    input.addEventListener("input", () => {
+      const q = input.value.trim().toLowerCase();
+      let shown = 0;
+      cards.forEach((c) => {
+        const hit = !q || c.dataset.search.toLowerCase().includes(q);
+        c.hidden = !hit;
+        shown += hit;
+      });
+      document.querySelectorAll("[data-section]").forEach((s) => {
+        s.hidden = !s.querySelector(".kind-card:not([hidden])");
+      });
+      if (empty) empty.hidden = shown > 0;
+    });
+  });
+
+  // "All apps" masque la sélection fine.
+  document.querySelectorAll("[data-toggle-routing]").forEach((box) => {
+    const target = document.querySelector("[data-routing]");
+    box.addEventListener("change", () => { if (target) target.hidden = box.checked; });
+  });
+
+  // Confirmation avant les actions destructrices (pas d'onclick inline : CSP stricte).
+  document.addEventListener("submit", (e) => {
+    const msg = e.target.dataset && e.target.dataset.confirm;
+    if (msg && !window.confirm(msg)) e.preventDefault();
+  });
+})();

@@ -1,0 +1,78 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% import "brands.html" as b %}
+{% block title %}{{ app.name }} · {{ shell.instance }}{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div class="min0">
+    <a class="back small" href="/admin/apps">{% call ui::icon("back") %}{% endcall %}Apps</a>
+    <h1 class="title-row">{{ app.name }} {% call ui::pill(status) %}{% endcall %}</h1>
+    <p class="mono muted small ellipsis"><a href="{{ app.url }}" target="_blank" rel="noopener noreferrer">{{ app.url }}</a> · {{ group }} · {{ app.check_type }}</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/admin/apps/{{ app.id }}/edit">{% call ui::icon("edit") %}{% endcall %}Edit</a>
+    <form method="post" action="/admin/apps/{{ app.id }}/toggle">
+      <button class="btn" type="submit">{% if app.enabled %}{% call ui::icon("pause") %}{% endcall %}Pause{% else %}{% call ui::icon("play") %}{% endcall %}Resume{% endif %}</button>
+    </form>
+    <form method="post" action="/admin/apps/{{ app.id }}/delete" data-confirm="Delete {{ app.name }} and its whole check history?">
+      <button class="btn btn-danger" type="submit">{% call ui::icon("trash") %}{% endcall %}Delete</button>
+    </form>
+  </div>
+</header>
+
+{% if let Some(aid) = open_alert %}
+<a class="panel alert-banner" href="/admin/alerts/{{ aid }}"><span class="pulse-dot" aria-hidden="true"></span><strong>Alert #{{ aid }} is open</strong><span class="muted small">View timeline and notifications →</span></a>
+{% endif %}
+<section class="detail-top">
+  <figure class="panel gauge-panel">
+    {{ gauge|safe }}
+    <figcaption class="gauge-label"><strong>{{ uptime_30 }}</strong><span class="label">Uptime · 30d</span></figcaption>
+    <span class="mono faint small gauge-scale">scale 90 → 100%</span>
+  </figure>
+  <div class="stats stats-2">
+    {% for st in stats %}
+    <div class="stat"><span class="label">{{ st.label }}</span><strong class="tone-{{ st.tone }}">{{ st.value }}</strong><span class="mono faint small">{{ st.hint }}</span></div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="panel notify-row">
+  <span class="label">Notifies</span>
+  {% if channels.is_empty() %}
+  <span class="muted small">No channel follows this app.</span> <a class="link small" href="/admin/channels">Set up notifications →</a>
+  {% else %}
+  <ul class="chan-chips">{% for c in channels %}<li><a href="/admin/channels/{{ c.0 }}">{% call b::brand(c.2, "sm") %}{% endcall %}<span>{{ c.1 }}</span></a></li>{% endfor %}</ul>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <header class="panel-head"><h2>Response time</h2><span class="label">{{ chart_window }} · UTC</span></header>
+  <div class="chart-wrap">{{ chart|safe }}</div>
+</section>
+
+<section class="panel">
+  <header class="panel-head"><h2>Checks</h2><span class="label">1 dot = 1 check</span></header>
+  <div class="dots-wrap">{{ dots|safe }}</div>
+  {% if checks.is_empty() %}
+  <p class="empty">No checks yet, the first one runs within a few seconds.</p>
+  {% else %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Result</th><th>HTTP</th><th>Response</th><th>Detail</th><th>When</th></tr></thead>
+      <tbody>
+        {% for c in checks %}
+        <tr>
+          <td>{% call ui::pill(c.status) %}{% endcall %}</td>
+          <td class="mono">{{ c.http_status }}</td>
+          <td class="mono">{{ c.latency }}</td>
+          <td class="cell-wide"><span class="mono muted small ellipsis">{{ c.error }}</span></td>
+          <td class="mono faint small"><time datetime="{{ c.at_iso }}" data-rel>{{ c.at_human }}</time></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

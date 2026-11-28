@@ -1,0 +1,40 @@
+# Stack de dev : `docker compose up -d --build`
+# Ou juste la DB : `docker compose up -d mariadb` puis `cargo run` (voir .env.example).
+services:
+  mariadb:
+    image: mariadb:11
+    environment:
+      MARIADB_DATABASE: nines
+      MARIADB_USER: nines
+      MARIADB_PASSWORD: nines
+      MARIADB_ROOT_PASSWORD: root
+    ports:
+      - "3306:3306"
+    volumes:
+      - mariadb:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  server:
+    build: .
+    environment:
+      DATABASE_URL: mysql://nines:nines@mariadb:3306/nines
+      # Clé de dev uniquement. En prod : openssl rand -hex 32, et ne jamais la changer (elle chiffre les secrets).
+      SECRET_KEY: ${SECRET_KEY:-dev-only-secret-key-change-me-in-production}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      RUST_LOG: info
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@localhost}
+      ALLOW_REGISTER: ${ALLOW_REGISTER:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    ports:
+      - "8080:8080"
+    depends_on:
+      mariadb:
+        condition: service_healthy
+
+volumes:
+  mariadb:

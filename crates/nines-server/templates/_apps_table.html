@@ -1,0 +1,25 @@
+{% import "ui.html" as ui %}
+{% if apps.is_empty() %}
+<div class="empty">
+  <p>No apps here yet.</p>
+  <a class="btn btn-primary" href="/admin/apps/new">{% call ui::icon("plus") %}{% endcall %}Add an app</a>
+</div>
+{% else %}
+<div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>App</th><th>Status</th><th>Uptime 24h</th><th>Response</th><th class="hide-sm">Last 40 checks</th><th class="hide-sm">Last check</th></tr></thead>
+    <tbody>
+      {% for a in apps %}
+      <tr>
+        <td><a class="row-link" href="/admin/apps/{{ a.id }}"><strong>{{ a.name }}</strong><span class="mono faint small ellipsis">{{ a.group }} · {{ a.url }}</span></a></td>
+        <td>{% call ui::pill(a.status) %}{% endcall %}</td>
+        <td class="mono tone-{{ a.uptime_tone }}">{{ a.uptime }}</td>
+        <td class="mono">{{ a.latency }}</td>
+        <td class="hide-sm spark-cell">{{ a.spark|safe }}</td>
+        <td class="hide-sm mono faint small">{% if a.last_iso.is_empty() %}never{% else %}<time datetime="{{ a.last_iso }}" data-rel>{{ a.last_human }}</time>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}

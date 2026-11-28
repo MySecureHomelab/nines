@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "ui.html" as ui %}
+{% block body_class %}app{% endblock %}
+{% block body %}
+<div class="layout">
+  <aside class="sidebar">
+    <a class="brand" href="{% if shell.is_admin %}/admin{% else %}/account{% endif %}">{% include "logo.svg" %}<span>{{ shell.instance }}</span></a>
+    <nav class="nav" aria-label="Main">
+      {% if shell.is_admin %}
+      <span class="label nav-label">Monitoring</span>
+      <a href="/admin"{% if shell.nav == "overview" %} aria-current="page"{% endif %}>{% call ui::icon("grid") %}{% endcall %}Overview</a>
+      <a href="/admin/apps"{% if shell.nav == "apps" %} aria-current="page"{% endif %}>{% call ui::icon("activity") %}{% endcall %}Apps</a>
+      <a href="/admin/groups"{% if shell.nav == "groups" %} aria-current="page"{% endif %}>{% call ui::icon("folder") %}{% endcall %}Groups</a>
+      <span class="label nav-label">Alerting</span>
+      <a href="/admin/alerts"{% if shell.nav == "alerts" %} aria-current="page"{% endif %}>{% call ui::icon("bell") %}{% endcall %}Alerts{% if shell.active_alerts > 0 %}<span class="badge" title="Active alerts">{{ shell.active_alerts }}</span>{% endif %}</a>
+      <a href="/admin/channels"{% if shell.nav == "channels" %} aria-current="page"{% endif %}>{% call ui::icon("send") %}{% endcall %}Notifications</a>
+      <span class="label nav-label">Instance</span>
+      <a href="/admin/settings"{% if shell.nav == "settings" %} aria-current="page"{% endif %}>{% call ui::icon("sliders") %}{% endcall %}Settings</a>
+      {% endif %}
+      <a href="/account"{% if shell.nav == "account" %} aria-current="page"{% endif %}>{% call ui::icon("user") %}{% endcall %}Account</a>
+      <a href="/">{% call ui::icon("external") %}{% endcall %}Status page</a>
+    </nav>
+    <div class="sidebar-foot">
+      <span class="who mono small ellipsis" title="{{ shell.email }}">{{ shell.email }}</span>
+      <form method="post" action="/logout"><button class="btn-icon" type="submit" title="Sign out" aria-label="Sign out">{% call ui::icon("logout") %}{% endcall %}</button></form>
+    </div>
+  </aside>
+  <main class="content">{% block content %}{% endblock %}</main>
+</div>
+{% endblock %}

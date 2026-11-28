@@ -1,0 +1,70 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% import "brands.html" as b %}
+{% block title %}{{ kind_label }} channel · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div class="min0">
+    <a class="back small" href="{% if edit_id.is_some() %}/admin/channels{% else %}/admin/channels/new{% endif %}">{% call ui::icon("back") %}{% endcall %}{% if edit_id.is_some() %}Channels{% else %}All integrations{% endif %}</a>
+    <div class="kind-title">{% call b::brand(kind, "lg") %}{% endcall %}<div><h1>{% if edit_id.is_some() %}{{ name }}{% else %}New {{ kind_label }} channel{% endif %}</h1><p class="muted small">{{ kind_label }} · {{ kind_description }}</p></div></div>
+  </div>
+  {% if let Some(id) = edit_id %}
+  <div class="actions">
+    <form method="post" action="/admin/channels/{{ id }}/test"><button class="btn" type="submit">{% call ui::icon("zap") %}{% endcall %}Send test</button></form>
+    <form method="post" action="/admin/channels/{{ id }}/delete" data-confirm="Delete this channel and its delivery history?"><button class="btn btn-danger" type="submit">{% call ui::icon("trash") %}{% endcall %}Delete</button></form>
+  </div>
+  {% endif %}
+</header>
+
+{% if let Some(e) = error %}<p class="alert page-alert" role="alert">{{ e }}</p>{% endif %}
+{% if let Some(n) = notice %}<p class="notice page-alert" role="status">{{ n }}</p>{% endif %}
+
+<form method="post" action="{% if let Some(id) = edit_id %}/admin/channels/{{ id }}{% else %}/admin/channels/new/{{ kind }}{% endif %}" class="form-split">
+  <section class="panel form">
+    <header class="panel-head"><h2>Configuration</h2><span class="label">Secrets are encrypted at rest</span></header>
+    <label class="field"><span>Name</span><span class="input"><input name="name" value="{{ name }}" maxlength="128" required></span><small class="faint">Shown in the alert panel, e.g. “#ops on Slack”.</small></label>
+    {% for f in fields %}
+    <label class="field">
+      <span>{{ f.label }}{% if f.optional %} <em class="faint">optional</em>{% endif %}{% if f.secret_set %} <em class="saved">{% call ui::icon("lock") %}{% endcall %}saved</em>{% endif %}</span>
+      <span class="input">
+        {% if f.input == "select" %}
+        <select name="cfg_{{ f.key }}">{% for o in f.options %}<option value="{{ o.value }}"{% if o.selected %} selected{% endif %}>{{ o.label }}</option>{% endfor %}</select>
+        {% else %}
+        <input type="{{ f.input }}" name="cfg_{{ f.key }}" value="{{ f.value }}" placeholder="{{ f.placeholder }}"{% if f.required %} required{% endif %}{% if f.input == "password" %} autocomplete="new-password"{% else %} autocomplete="off"{% endif %} maxlength="2048">
+        {% endif %}
+      </span>
+      {% if !f.help.is_empty() %}<small class="faint">{{ f.help }}</small>{% endif %}
+    </label>
+    {% endfor %}
+    <label class="check"><input type="checkbox" name="enabled"{% if enabled %} checked{% endif %}><span>Channel enabled</span></label>
+  </section>
+
+  <section class="panel form">
+    <header class="panel-head"><h2>Routing</h2><span class="label">Which alerts go here</span></header>
+    <label class="check route-all"><input type="checkbox" name="all_apps" data-toggle-routing{% if all_apps %} checked{% endif %}><span><strong>All apps</strong><br><small class="faint">Including apps added later.</small></span></label>
+    <div class="routing" data-routing{% if all_apps %} hidden{% endif %}>
+      <fieldset class="picks">
+        <legend class="label">Groups · every app in the group</legend>
+        {% if groups.is_empty() %}<p class="faint small">No groups yet.</p>{% endif %}
+        {% for g in groups %}<label class="pick"><input type="checkbox" name="groups" value="{{ g.id }}"{% if g.selected %} checked{% endif %}><span>{{ g.name }}</span><small class="faint">{{ g.hint }}</small></label>{% endfor %}
+      </fieldset>
+      <fieldset class="picks">
+        <legend class="label">Apps</legend>
+        {% if apps.is_empty() %}<p class="faint small">No apps yet.</p>{% endif %}
+        {% for a in apps %}<label class="pick"><input type="checkbox" name="apps" value="{{ a.id }}"{% if a.selected %} checked{% endif %}><span>{{ a.name }}</span><small class="faint">{{ a.hint }}</small></label>{% endfor %}
+      </fieldset>
+    </div>
+    <div class="form-foot">
+      <a class="btn btn-ghost" href="/admin/channels">Cancel</a>
+      <button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}{% if edit_id.is_some() %}Save changes{% else %}Create channel{% endif %}</button>
+    </div>
+  </section>
+</form>
+
+{% if edit_id.is_some() %}
+<section class="panel">
+  <header class="panel-head"><h2>Recent deliveries</h2><span class="label">Last 15</span></header>
+  {% include "_deliveries.html" %}
+</section>
+{% endif %}
+{% endblock %}

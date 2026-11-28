@@ -1,0 +1,24 @@
+[package]
+name = "nines-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+actix-web = { version = "4", features = ["compress-gzip", "compress-brotli"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "mysql", "migrate", "macros", "chrono"] }
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+argon2 = "0.6"
+getrandom = "0.4.3"
+serde = { version = "1.0.229", features = ["derive"] }
+reqwest = { version = "0.13.5", features = ["json", "form"] }
+sha2 = "0.11.2"
+chrono = { version = "0.4.45", features = ["serde"] }
+askama = "0.16.1"
+lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "builder", "hostname", "tokio1", "tokio1-rustls", "rustls-platform-verifier", "aws-lc-rs"] }
+hmac = "0.13"
+aes-gcm = "0.10"
+base64 = "0.22"
+serde_urlencoded = "0.7.1"

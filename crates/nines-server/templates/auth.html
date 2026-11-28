@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "ui.html" as ui %}
+{% block title %}{% if register %}Create account{% else %}Sign in{% endif %} · {{ instance }}{% endblock %}
+{% block body_class %}auth{% endblock %}
+{% block body %}
+<main class="auth-shell">
+  <section class="auth-side">
+    <div class="auth-form">
+      <a class="auth-logo" href="/" aria-label="{{ instance }} status page">{% include "logo.svg" %}</a>
+      <h1>{% if register %}Create your account{% else %}Sign in to {{ instance }}{% endif %}</h1>
+      <p class="muted">{% if register %}Members can follow the status of every service.{% else %}Welcome back. Enter your details below.{% endif %}</p>
+      {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+      <form method="post" action="{% if register %}/register{% else %}/login{% endif %}" class="stack">
+        <label class="field">
+          <span>Email</span>
+          <span class="input">{% call ui::icon("mail") %}{% endcall %}<input type="email" name="email" value="{{ email }}" placeholder="you@company.com" autocomplete="email" maxlength="255" required autofocus></span>
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <span class="input">{% call ui::icon("lock") %}{% endcall %}<input type="password" name="password" placeholder="{% if register %}At least 12 characters{% else %}Your password{% endif %}" autocomplete="{% if register %}new-password{% else %}current-password{% endif %}" {% if register %}minlength="12" maxlength="256"{% endif %} required></span>
+        </label>
+        {% if register %}
+        <label class="field">
+          <span>Confirm password</span>
+          <span class="input">{% call ui::icon("lock") %}{% endcall %}<input type="password" name="confirm" placeholder="Repeat your password" autocomplete="new-password" minlength="12" maxlength="256" required></span>
+        </label>
+        {% endif %}
+        <button class="btn btn-primary btn-block" type="submit">{% if register %}Create account{% else %}Sign in{% endif %}</button>
+      </form>
+      {% if register %}
+      <p class="muted small center">Already have an account? <a href="/login">Sign in</a></p>
+      {% else if register_allowed %}
+      <p class="muted small center">Don't have an account? <a href="/register">Sign up</a></p>
+      {% endif %}
+      <div class="or"><span>or</span></div>
+      <a class="btn btn-ghost btn-block" href="/">View status page</a>
+    </div>
+  </section>
+  <section class="auth-art" aria-hidden="true"><canvas data-pillars></canvas></section>
+</main>
+{% endblock %}

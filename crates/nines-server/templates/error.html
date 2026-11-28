@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} · nines{% endblock %}
+{% block body_class %}error-page{% endblock %}
+{% block body %}
+<main class="error-box">
+  <a class="brand" href="/">{% include "logo.svg" %}</a>
+  <p class="label">Error {{ code }}</p>
+  <h1>{% if code == 404 %}Nothing here{% else %}Something went wrong{% endif %}</h1>
+  <p class="muted">{{ message }}</p>
+  <a class="btn" href="/">Back to status page</a>
+</main>
+{% endblock %}

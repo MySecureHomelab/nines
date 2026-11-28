@@ -1,0 +1,26 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Account · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><span class="label">You</span><h1>Account</h1></div>
+</header>
+<section class="panel">
+  <header class="panel-head"><h2>Profile</h2></header>
+  <dl class="kv">
+    <div><dt class="label">Email</dt><dd class="mono">{{ shell.email }}</dd></div>
+    <div><dt class="label">Role</dt><dd><span class="tag">{{ role }}</span></dd></div>
+  </dl>
+</section>
+<form class="panel form" method="post" action="/account/password">
+  <header class="panel-head"><h2>Change password</h2></header>
+  {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  {% if saved %}<p class="notice" role="status">Password changed. Your other sessions were signed out.</p>{% endif %}
+  <label class="field"><span>Current password</span><span class="input">{% call ui::icon("lock") %}{% endcall %}<input type="password" name="current_password" autocomplete="current-password" required></span></label>
+  <div class="grid-2">
+    <label class="field"><span>New password</span><span class="input">{% call ui::icon("lock") %}{% endcall %}<input type="password" name="new_password" autocomplete="new-password" minlength="12" maxlength="256" required></span></label>
+    <label class="field"><span>Confirm new password</span><span class="input">{% call ui::icon("lock") %}{% endcall %}<input type="password" name="confirm" autocomplete="new-password" minlength="12" maxlength="256" required></span></label>
+  </div>
+  <div class="form-foot"><button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}Update password</button></div>
+</form>
+{% endblock %}

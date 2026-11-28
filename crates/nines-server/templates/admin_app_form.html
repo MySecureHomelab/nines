@@ -1,0 +1,35 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}{% if edit_id.is_some() %}Edit app{% else %}New app{% endif %} · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <a class="back small" href="{% if let Some(id) = edit_id %}/admin/apps/{{ id }}{% else %}/admin/apps{% endif %}">{% call ui::icon("back") %}{% endcall %}Back</a>
+    <h1>{% if edit_id.is_some() %}Edit app{% else %}New app{% endif %}</h1>
+  </div>
+</header>
+<form class="panel form" method="post" action="{% if let Some(id) = edit_id %}/admin/apps/{{ id }}/edit{% else %}/admin/apps/new{% endif %}">
+  {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+  <div class="grid-2">
+    <label class="field"><span>Name</span><span class="input"><input name="name" value="{{ f.name }}" maxlength="128" placeholder="API, Website, …" required autofocus></span></label>
+    <label class="field"><span>Group</span><span class="input"><select name="group_id">
+      <option value="">No group</option>
+      {% for g in groups %}<option value="{{ g.id }}"{% if g.selected %} selected{% endif %}>{{ g.name }}</option>{% endfor %}
+    </select></span></label>
+  </div>
+  <label class="field"><span>URL</span><span class="input"><input type="url" name="url" value="{{ f.url }}" maxlength="2048" placeholder="https://example.com/health" required></span>
+    <small class="faint">HTTP GET, redirects are followed.</small></label>
+  <div class="grid-3">
+    <label class="field"><span>Expected status</span><span class="input"><input type="number" name="expected_status" value="{{ f.expected_status }}" min="100" max="599" required></span></label>
+    <label class="field"><span>Interval (s)</span><span class="input"><input type="number" name="interval_seconds" value="{{ f.interval_seconds }}" min="10" max="86400" required></span></label>
+    <label class="field"><span>Timeout (s)</span><span class="input"><input type="number" name="timeout_seconds" value="{{ f.timeout_seconds }}" min="1" max="60" required></span></label>
+  </div>
+  <label class="field"><span>Alert after</span><span class="input"><input type="number" name="alert_after" value="{{ f.alert_after }}" min="1" max="20" required><span class="faint small">consecutive failures</span></span>
+    <small class="faint">Filters out one-off blips: notifications go out only after this many failed checks in a row.</small></label>
+  <label class="check"><input type="checkbox" name="enabled"{% if enabled %} checked{% endif %}><span>Monitoring enabled</span></label>
+  <div class="form-foot">
+    <a class="btn btn-ghost" href="{% if let Some(id) = edit_id %}/admin/apps/{{ id }}{% else %}/admin/apps{% endif %}">Cancel</a>
+    <button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}{% if edit_id.is_some() %}Save changes{% else %}Create app{% endif %}</button>
+  </div>
+</form>
+{% endblock %}

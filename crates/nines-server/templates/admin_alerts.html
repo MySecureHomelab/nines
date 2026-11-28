@@ -1,0 +1,93 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% import "brands.html" as b %}
+{% block title %}Alerts · {{ shell.instance }}{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="20">{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><span class="label">Alerting</span><h1>Alerts</h1></div>
+  <a class="btn" href="/admin/channels">{% call ui::icon("send") %}{% endcall %}Notification channels</a>
+</header>
+
+{% if !has_channels %}
+<section class="panel callout">
+  <span class="bt bt-lg callout-icon">{% call ui::icon("bell") %}{% endcall %}</span>
+  <div><h2>No notification channel yet</h2><p class="muted small">Alerts are tracked here, but nobody is told. Connect Slack, PagerDuty, email or any of the 20 channels.</p></div>
+  <a class="btn btn-primary" href="/admin/channels/new">{% call ui::icon("plus") %}{% endcall %}Add a channel</a>
+</section>
+{% endif %}
+
+<section class="stats">
+  {% for st in stats %}
+  <div class="stat"><span class="label">{{ st.label }}</span><strong class="tone-{{ st.tone }}">{{ st.value }}</strong><span class="mono faint small">{{ st.hint }}</span></div>
+  {% endfor %}
+</section>
+
+<section class="panel">
+  <header class="panel-head"><h2>Active</h2><span class="label">{{ active.len() }} open</span></header>
+  {% if active.is_empty() %}
+  <div class="empty all-clear"><span class="dot dot-up"></span><p>All clear. No app is alerting right now.</p></div>
+  {% else %}
+  <div class="alert-list">
+    {% for a in active %}
+    <article class="alert-card{% if a.acked_by.is_some() %} is-acked{% endif %}">
+      <div class="alert-main">
+        <div class="alert-title">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <a href="/admin/alerts/{{ a.id }}"><strong>{{ a.app_name }}</strong></a>
+          <span class="mono faint small">#{{ a.id }}</span>
+        </div>
+        <p class="mono muted small ellipsis">{{ a.cause }}</p>
+        <div class="alert-meta mono small faint">
+          <span>Down for <strong class="tone-down">{{ a.duration }}</strong></span>
+          <span>since <time datetime="{{ a.started_iso }}" data-rel>{{ a.started_human }}</time></span>
+          {% if let Some(who) = a.acked_by %}<span class="acked">{% call ui::icon("check") %}{% endcall %}Acknowledged by {{ who }}</span>{% endif %}
+        </div>
+        {% if !a.chips.is_empty() %}
+        <ul class="chan-chips" aria-label="Notifications">
+          {% for c in a.chips %}<li class="chip-{{ c.status }}" title="{{ c.name }} · {{ c.status }}">{% call b::brand(c.kind, "sm") %}{% endcall %}<span>{{ c.name }}</span><i></i></li>{% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+      <div class="alert-actions">
+        {% if a.acked_by.is_none() %}
+        <form method="post" action="/admin/alerts/{{ a.id }}/ack"><button class="btn btn-primary btn-sm" type="submit">{% call ui::icon("check") %}{% endcall %}Acknowledge</button></form>
+        {% endif %}
+        <a class="btn btn-sm" href="/admin/apps/{{ a.app_id }}">App</a>
+        <a class="btn btn-sm" href="/admin/alerts/{{ a.id }}">Details</a>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <header class="panel-head"><h2>History</h2><span class="label">Last 50 resolved</span></header>
+  {% if history.is_empty() %}
+  <p class="empty">No resolved alerts yet.</p>
+  {% else %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>App</th><th>Cause</th><th>Duration</th><th class="hide-sm">Notified</th><th>Started</th></tr></thead>
+      <tbody>
+        {% for h in history %}
+        <tr>
+          <td><a class="row-link" href="/admin/alerts/{{ h.id }}"><strong>{{ h.app_name }}</strong><span class="mono faint small">#{{ h.id }}</span></a></td>
+          <td class="cell-wide"><span class="mono muted small ellipsis">{{ h.cause }}</span></td>
+          <td class="mono">{{ h.duration }}</td>
+          <td class="hide-sm mono">{{ h.notified }}{% if h.failed > 0 %} <span class="tone-down">· {{ h.failed }} failed</span>{% endif %}</td>
+          <td class="mono faint small"><time datetime="{{ h.started_iso }}" data-rel>{{ h.started_human }}</time></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <header class="panel-head"><h2>Delivery log</h2><span class="label">Last 30 · retried automatically</span></header>
+  {% include "_deliveries.html" %}
+</section>
+{% endblock %}

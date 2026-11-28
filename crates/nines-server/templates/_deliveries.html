@@ -1,0 +1,24 @@
+{% import "ui.html" as ui %}
+{% import "brands.html" as b %}
+{% if deliveries.is_empty() %}
+<p class="empty">No notifications sent yet.</p>
+{% else %}
+<div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Channel</th><th>Event</th><th>Status</th><th class="hide-sm">Attempts</th><th>Detail</th><th>When</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+      {% for d in deliveries %}
+      <tr>
+        <td><a class="chan-cell" href="/admin/channels/{{ d.channel_id }}">{% call b::brand(d.kind, "sm") %}{% endcall %}<span class="ellipsis">{{ d.channel_name }}</span></a></td>
+        <td>{% if let Some(aid) = d.alert_id %}<a class="ev ev-{{ d.event }}" href="/admin/alerts/{{ aid }}">{{ d.event }}</a>{% else %}<span class="ev ev-{{ d.event }}">{{ d.event }}</span>{% endif %}</td>
+        <td>{% call ui::pill(d.status) %}{% endcall %}</td>
+        <td class="hide-sm mono">{{ d.attempts }}</td>
+        <td class="cell-wide"><span class="mono muted small ellipsis" title="{{ d.error }}">{% if !d.next_iso.is_empty() && d.attempts > 0 %}retry <time datetime="{{ d.next_iso }}" data-rel>{{ d.next_human }}</time> · {% endif %}{{ d.error }}</span></td>
+        <td class="mono faint small"><time datetime="{{ d.at_iso }}" data-rel>{{ d.at_human }}</time></td>
+        <td class="right">{% if d.can_retry %}<form method="post" action="/admin/deliveries/{{ d.id }}/retry"><button class="btn-icon" type="submit" title="Retry now" aria-label="Retry delivery {{ d.id }}">{% call ui::icon("retry") %}{% endcall %}</button></form>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}

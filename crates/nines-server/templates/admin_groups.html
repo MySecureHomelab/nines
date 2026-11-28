@@ -1,0 +1,44 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Groups · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><span class="label">Monitoring</span><h1>Groups</h1></div>
+</header>
+{% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
+<form class="panel inline-form" method="post" action="/admin/groups">
+  <label class="field grow"><span>New group</span><span class="input"><input name="name" maxlength="128" placeholder="Production, Internal tools, …" required></span></label>
+  <button class="btn btn-primary" type="submit">{% call ui::icon("plus") %}{% endcall %}Create</button>
+</form>
+<section class="panel">
+  {% if groups.is_empty() %}
+  <p class="empty">No groups yet. Groups organise apps on the status page.</p>
+  {% else %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Name</th><th>Apps</th><th class="hide-sm">Created</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        {% for g in groups %}
+        <tr>
+          <td>
+            <form class="rename" method="post" action="/admin/groups/{{ g.id }}/rename">
+              <label class="sr-only" for="g{{ g.id }}">Name of {{ g.name }}</label>
+              <input id="g{{ g.id }}" name="name" value="{{ g.name }}" maxlength="128" required>
+              <button class="btn btn-sm" type="submit">Save</button>
+            </form>
+          </td>
+          <td class="mono"><a href="/admin/apps?group={{ g.id }}">{{ g.apps }}</a></td>
+          <td class="hide-sm mono faint small">{{ g.created_at.format("%Y-%m-%d") }}</td>
+          <td class="right">
+            <form method="post" action="/admin/groups/{{ g.id }}/delete" data-confirm="Delete group {{ g.name }}? Its apps are kept, without a group.">
+              <button class="btn-icon danger" type="submit" title="Delete group" aria-label="Delete group {{ g.name }}">{% call ui::icon("trash") %}{% endcall %}</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

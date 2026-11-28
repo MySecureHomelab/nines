@@ -1,0 +1,28 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% import "brands.html" as b %}
+{% block title %}Add channel · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <a class="back small" href="/admin/channels">{% call ui::icon("back") %}{% endcall %}Channels</a>
+    <h1>Add a channel</h1>
+    <p class="muted small">{{ total }} integrations. Apprise unlocks 100+ more.</p>
+  </div>
+  <label class="input search" aria-label="Search integrations">{% call ui::icon("search") %}{% endcall %}<input type="search" placeholder="Search…" data-filter=".kind-card" autofocus></label>
+</header>
+{% for cat in categories %}
+<section class="kind-section" data-section>
+  <h2 class="label">{{ cat.name }}</h2>
+  <div class="kind-grid">
+    {% for k in cat.kinds %}
+    <a class="kind-card" href="/admin/channels/new/{{ k.key }}" data-search="{{ k.label }} {{ k.description }} {{ cat.name }}">
+      {% call b::brand(k.key, "lg") %}{% endcall %}
+      <div class="min0"><strong>{{ k.label }}</strong><p class="muted small">{{ k.description }}</p></div>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}
+<p class="empty" data-filter-empty hidden>No integration matches. Try Webhook or Apprise.</p>
+{% endblock %}
