@@ -1,11 +1,22 @@
+![A nines public status page in a browser: all systems operational, 99.98% uptime over 30 days, 90-day uptime bars per service](images/banner.png)
+
 # nines
 
-**Self-hosted status pages and uptime monitoring.**
+**Self-hosted status pages and uptime monitoring, with the pro features built in.**
 
 nines checks your services on a schedule, opens an alert when one fails, notifies
 the people who need to know through 20 channel types, tracks incidents from
 declaration to resolution, and publishes one or more public status pages. It is a
 single Rust binary backed by MariaDB.
+
+| At a glance | |
+| --- | --- |
+| Check types | 6: HTTP(S), TLS, TCP, ping, DNS, heartbeat |
+| Notification channels | 20, including Apprise for 100+ more services |
+| States | up, degraded, down, plus maintenance and paused |
+| Access | 4 roles, TOTP 2FA, OIDC SSO, scoped API tokens |
+| Runs on | One Rust binary and MariaDB; several instances can share the database |
+| API | JSON, every feature, [OpenAPI 3.1](https://github.com/MySecureHomelab/nines/blob/main/openapi.yaml) |
 
 ---
 

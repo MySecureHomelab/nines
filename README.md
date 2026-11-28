@@ -1,137 +1,181 @@
-# nines
+<p align="center">
+  <img src="wiki/images/banner.png" alt="A nines public status page in a browser: all systems operational, 99.98% uptime over 30 days, 90-day uptime bars per service" width="100%">
+</p>
 
-Self-hosted status & uptime monitoring.
+<h1 align="center">nines</h1>
 
-## Dev
+<p align="center">
+  <strong>Self-hosted status pages and uptime monitoring, with the pro features built in.</strong><br>
+  Monitors, alerting, on-call, incidents, public status pages, SLA reports and a full JSON API.<br>
+  One Rust binary and a MariaDB database.
+</p>
+
+<p align="center">
+  <a href="https://github.com/MySecureHomelab/nines/wiki">Documentation</a> ·
+  <a href="https://github.com/MySecureHomelab/nines/wiki/Installation">Installation</a> ·
+  <a href="https://github.com/MySecureHomelab/nines/wiki/API">API</a> ·
+  <a href="openapi.yaml">OpenAPI spec</a>
+</p>
+
+---
+
+## Why nines
+
+- **Everything in one place.** Checks, alerts, incident updates and public status pages share one data model. An outage opens an alert, can declare an incident and shows up on the status page without any glue scripts.
+- **The pro part is not a paid tier.** Roles, SSO, 2FA, API tokens, audit log, escalation, on-call rotations, maintenance windows, SLA reports and backups are all included.
+- **API first.** Anything you can do in the admin, you can script through the JSON API. Every route is described in an [OpenAPI 3.1](openapi.yaml) file.
+- **Small to run.** One server process and MariaDB, with migrations applied automatically at start-up. Several instances can share one database.
+
+## Features
+
+### Monitoring
+
+| Check type | Target | What it verifies |
+| --- | --- | --- |
+| **HTTP(S)** | URL | Method, headers, body, Basic or Bearer auth, accepted status codes (`200-299, 301, 2xx`), redirects on or off, TLS verification, keyword present or absent, regex, JSON path value (`$.status`), certificate expiry |
+| **TLS certificate** | `host:port` | The handshake succeeds against public roots, and the certificate is not about to expire: degraded below the warning threshold (14 days by default), down once expired |
+| **TCP port** | `host:port` | The port accepts connections: databases, SMTP, SSH, brokers |
+| **Ping (ICMP)** | host | 1 to 10 echo requests: round-trip time and packet loss |
+| **DNS record** | name | A, AAAA, CNAME, MX, TXT, NS, SOA, CAA, SRV or PTR, custom resolver, expected values, change detection |
+| **Heartbeat (push)** | none | Your cron job or worker calls a private URL; nines alerts when it goes quiet |
+
+Each monitor has an interval and a timeout. It can retry quickly before a failure counts, and it can have a latency threshold. A check is **up**, **degraded** (still available and shown, but no alert) or **down**. Raw checks are kept for a retention period; daily rollups are kept forever.
+
+### Alerting and on-call
+
+- An alert opens after *N* consecutive failures. It notifies **once on failure and once on recovery**, so a flapping service does not flood anyone.
+- **20 notification channels:** Slack, Discord, Microsoft Teams, Telegram, Mattermost, Rocket.Chat, Google Chat, Matrix, Signal, PagerDuty, Opsgenie, Grafana OnCall, incident.io, ntfy, Gotify, Pushover, Email (SMTP), Twilio SMS, signed Webhook and Apprise (100+ services).
+- Each channel has its own routing (all apps, groups or single apps), event filters, minimum severity, quiet hours and message templates.
+- **Escalation** to more channels when nobody acknowledges an alert, and **reminders** while it stays open.
+- **On-call rotations** name the person on duty in every notification.
+- **Maintenance windows** keep checks running but silence alerts, and status pages show "Maintenance".
+- Notifications go through a durable queue with retries. Every delivery is logged and can be resent in one click.
+
+### Incidents and status pages
+
+- Incidents are declared by hand or **automatically** from alerts. They have four severities and a public timeline: Investigating, Identified, Monitoring, Resolved.
+- **Several status pages.** Each has its own slug or custom domain, language (English or French), logo, accent color, header and footer links, and selection of services.
+- Pages show 90-day uptime bars, response time, active and past incidents, and upcoming maintenance.
+- Atom feed, public JSON, iframe embed, and SVG badges for status and uptime.
+
+### Access, security and operations
+
+- Roles: `admin`, `editor`, `viewer` and `member`.
+- Password sign-in with **TOTP 2FA**, **OpenID Connect SSO**, and personal **API tokens** with read or write scope.
+- **Audit log** of every write, with actor, result and IP address.
+- Secrets (channel credentials, monitor auth, TOTP) are encrypted at rest with AES-256-GCM and never returned by the API.
+- Strict Content Security Policy, same-origin checks on forms, `SameSite=Strict` session cookie, login rate limiting.
+- Monthly **SLA reports** against a target, as a page, JSON or CSV.
+- **Backup and restore** of the whole configuration as JSON.
+- **Prometheus** `/metrics` endpoint and a `/health` probe.
+
+## Quick start
 
 ```bash
-docker compose up -d --build        # mariadb + server sur http://localhost:8080
+git clone https://github.com/MySecureHomelab/nines.git
+cd nines
+export SECRET_KEY="$(openssl rand -hex 32)"   # keep it safe: it encrypts stored secrets
+docker compose up -d --build
+docker compose logs server | grep -A1 "Admin account created"
 ```
 
-Ou serveur en local :
+Open <http://localhost:8080/login> and sign in with the email and password printed in the log. Add your first app from **Apps → New app**; its first check runs within a few seconds. The public status page is at <http://localhost:8080/>.
 
-```bash
-docker compose up -d mariadb
-cp .env.example .env && set -a && . ./.env && set +a && cargo run -p nines-server
-```
+For production (reverse proxy, `PUBLIC_URL`, cookies, SSO), see [Installation](https://github.com/MySecureHomelab/nines/wiki/Installation).
 
-Migrations : `crates/nines-server/migrations/NNNN_nom.sql`, embarquées au build et jouées au démarrage.
+## Configuration
 
-## Moniteurs
+nines reads its configuration from environment variables. Everything else is set from the admin or the API.
 
-| Type | Cible | Options |
-|---|---|---|
-| `http` | URL | méthode, en-têtes, body, auth Basic/Bearer, codes acceptés (`200-299, 301, 2xx`), redirections, ignorer TLS, mot-clé présent/absent, regex, valeur JSON (`$.a.b[0]`), alerte certificat |
-| `tls` | `host:port` (443 par défaut) | jours avant expiration (14 par défaut) : dégradé en dessous, panne une fois expiré |
-| `tcp` | `host:port` | le port accepte la connexion |
-| `ping` | hôte | 1 à 10 pings ICMP : perte partielle = dégradé, aucune réponse = panne |
-| `dns` | nom | type d'enregistrement, résolveur, valeurs attendues, dégradé si la réponse change |
-| `heartbeat` | — | le job appelle `GET/POST /push/{token}?status=up\|down&msg=…&ping=ms` ; panne après intervalle + marge sans appel |
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | required | MariaDB or MySQL URL, e.g. `mysql://nines:nines@mariadb:3306/nines` |
+| `SECRET_KEY` | required | 32+ characters; encrypts stored secrets. Never change it once set. |
+| `PUBLIC_URL` | empty | Public base URL, used for links in notifications and feeds, and for the OIDC redirect |
+| `PORT` / `BIND_ADDR` | `8080` / `0.0.0.0` | Listening port and address |
+| `ADMIN_EMAIL` | `admin@localhost` | Email of the admin created on first start |
+| `ALLOW_REGISTER` | `false` | Lets people create `member` accounts to follow events |
+| `TRUST_PROXY` | `false` | Read the client IP from `X-Forwarded-For` behind a reverse proxy |
+| `COOKIE_SECURE` | `true` | Drop the `Secure` cookie flag (only for plain HTTP outside localhost) |
+| `METRICS_TOKEN` | empty | Enables `/metrics`, protected by this bearer token (16+ characters) |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | empty | Enable single sign-on; see also `OIDC_REDIRECT_URL`, `OIDC_DEFAULT_ROLE`, `OIDC_AUTO_CREATE`, `OIDC_LABEL` |
+| `RUST_LOG` | `info` | Log filter |
 
-Communs : `retries` (0 à 5 relances à 1 s avant de compter une panne) et `degraded_ms` (au-dessus, l'app est **dégradée** : disponible, sans alerte, visible). Les HTTPS suivent aussi l'expiration de leur certificat. Config stockée chiffrée, secrets masqués dans l'API.
-
-## Alerting & notifications
-
-- **Alertes** : une alerte s'ouvre après `alert_after` échecs consécutifs (2 par défaut, réglable par app). Une seule notification part par changement d'état : une à la panne, une au rétablissement.
-- **20 canaux** : Slack, Discord, Microsoft Teams, Telegram, Mattermost, Rocket.Chat, Google Chat, Matrix, Signal, PagerDuty, Opsgenie, Grafana OnCall, incident.io, ntfy, Gotify, Pushover, Email (SMTP), Twilio SMS, Webhook signé, Apprise (+100 services).
-- **Routage** : chaque canal suit toutes les apps, des groupes ou des apps précises.
-- **Envoi** : file en base, retries à 30 s, 2 min, 10 min, 30 min puis 1 h. Chaque envoi est journalisé et peut être relancé depuis le panneau.
-- **Secrets** : chiffrés au repos (AES-256-GCM) avec `SECRET_KEY` (obligatoire), jamais renvoyés par l'API (`********`).
-- **Webhook** : `X-Nines-Signature: sha256=<HMAC-SHA256(secret, body)>` et `X-Nines-Event: down|up|test`.
-
-## Incidents
-
-- **Déclaration** : manuelle depuis l'admin ou l'API, ou automatique à l'ouverture d'une alerte si l'app a `auto_incident` (low, medium, high, critical).
-- **Étapes de résolution** : chaque update fait passer l'incident par Investigating → Identified → Monitoring → Resolved. On peut rouvrir en postant une étape non résolue.
-- **Incident automatique** : il se résout seul quand toutes ses alertes sont closes.
-- **Incident manuel touché par une alerte** : l'alerte s'y rattache, la sévérité monte au besoin, et il reçoit une note au retour de l'app. L'humain garde la main sur sa fermeture.
-- **Public** : `/` affiche les incidents actifs et ceux des 7 derniers jours, `/incidents` l'historique filtrable par service, `/incidents/{id}` la timeline. Un incident `public: false` n'y apparaît jamais.
-
-## Plateforme
-
-- **Rôles** :
-  - `viewer` : lecture seule ;
-  - `editor` : apps, groupes, incidents, maintenances, acquittements, astreintes ;
-  - `admin` : tout le reste (canaux, status pages, utilisateurs, audit, backup, réglages) ;
-  - `member` : abonné public, pas d'accès à l'admin.
-- **Tokens d'API** : préfixe `nines_`, portée `read` (GET seulement) ou `write`, expiration et révocation. Le token n'est montré qu'une fois et seul son hash est stocké.
-- **2FA TOTP** : enrôlement par QR code. Le login (page et API, champ `totp`) exige alors le code. Un admin peut réinitialiser la 2FA d'un utilisateur.
-- **SSO OIDC** : code d'autorisation avec PKCE. Variables `OIDC_ISSUER`, `OIDC_CLIENT_ID` et `OIDC_CLIENT_SECRET` ; redirect URI `<PUBLIC_URL>/auth/oidc/callback`. Le compte est rattaché par email, ou créé avec `OIDC_DEFAULT_ROLE`.
-- **Journal d'audit** : chaque requête qui modifie quelque chose (y compris les logins ratés) est enregistrée avec l'acteur, l'action, le résultat et l'IP. Conservé 365 jours.
-- **Maintenance** : pendant une fenêtre planifiée, les checks continuent mais aucune alerte ne s'ouvre et aucun rappel ne part. La status page affiche « Maintenance ».
-- **Alerting avancé** :
-  - par canal : choix des événements (panne, retour, rappel, incident) et sévérité minimum des incidents ;
-  - escalade après N minutes sans acquittement ;
-  - heures calmes en UTC (seules les pannes et les incidents high/critical passent) ;
-  - templates titre et corps avec des variables `{{app}}`, `{{cause}}`, `{{duration}}`… ;
-  - rappels toutes les N minutes (réglages) tant que l'alerte n'est pas acquittée.
-- **Astreintes** : rotation des membres tous les N jours. La personne d'astreinte est ajoutée à chaque notification.
-- **Rétention** : la table brute `checks` est purgée au-delà de `retention_days` (7 à 3650). Les agrégats journaliers `check_daily` sont conservés indéfiniment et servent à l'uptime 7 j, 30 j et 90 jours ainsi qu'aux rapports.
-- **Multi-instance** : checks et envois sont pris par un `UPDATE` conditionnel, donc une seule instance traite chaque élément.
-- **Rapports SLA** : uptime mensuel par app comparé à l'objectif (réglages), avec la durée de panne, les alertes et les incidents. Export CSV, ou impression en PDF depuis la page.
-- **Prometheus** : `/metrics`, avec `Authorization: Bearer $METRICS_TOKEN`.
-- **Backup** : export JSON de la configuration (secrets des canaux toujours chiffrés : il faut la même `SECRET_KEY`) et import en fusion.
-
-## Status pages
-
-- **Plusieurs pages** : chacune a son titre, son tagline, son fond, son logo (PNG, JPEG ou WebP), sa couleur d'accent, ses liens dans le header et le footer, et l'option de masquer « Powered by ».
-- **Adresse** : la page par défaut est servie sur `/`, les autres sur `/s/<slug>`. Une page peut aussi avoir un domaine personnalisé, servi d'après l'en-tête `Host`.
-- **Langue** : anglais ou français.
-- **Affichage** : uptime et latence affichables ou non, historique sur 30, 60 ou 90 jours, dates dans le fuseau du visiteur ou en UTC.
-- **Apps** : toutes les apps publiques, ou une sélection. Par app : nom public, description, visibilité publique. L'ordre des apps et des groupes se règle par glisser-déposer, et un groupe peut être replié.
-- **Sorties publiques** :
-  - `/incidents.atom` : flux Atom des incidents ;
-  - `/api/public/status?page=<slug>` : JSON accessible depuis n'importe quelle origine ;
-  - `/embed` : widget intégrable en iframe ;
-  - `/badge/<id>/status.svg` et `/badge/<id>/uptime.svg` : badges SVG.
-
-## Pages
-
-| URL | Accès |
-|---|---|
-| `/` | public : status page (fond configurable dans Settings) |
-| `/incidents`, `/incidents/{id}` | public : historique et détail des incidents publics |
-| `/login`, `/register` | public (`/register` seulement si `ALLOW_REGISTER=true`) |
-| `/account` | connecté : profil, changement de mot de passe |
-| `/admin`, `/admin/apps`, `/admin/apps/{id}`, `/admin/groups`, `/admin/settings` | admin |
-| `/admin/alerts`, `/admin/alerts/{id}`, `/admin/channels`, `/admin/channels/new` | admin |
-| `/admin/incidents`, `/admin/incidents/new`, `/admin/incidents/{id}` | viewer (lecture), editor (écriture) |
-| `/admin/maintenance`, `/admin/oncall`, `/admin/reports` | viewer (lecture), editor (écriture) |
-| `/admin/status-pages`, `/admin/users`, `/admin/audit`, `/admin/backup`, `/admin/settings` | admin |
-| `/account` (mot de passe, 2FA, tokens d'API) | connecté |
-| `/s/{slug}`, `/s/{slug}/incidents`, `/embed`, `/badge/{id}/{status,uptime}.svg`, `/incidents.atom` | public |
-
-## Documentation
-
-Doc complète en anglais dans [`wiki/`](wiki/Home.md), synchronisée vers le wiki GitHub par `.github/workflows/wiki-sync.yml` à chaque push sur `main` (créer une première page du wiki dans l'UI une fois). Spec API : [`openapi.yaml`](openapi.yaml) (OpenAPI 3.1).
+Full reference: [Installation](https://github.com/MySecureHomelab/nines/wiki/Installation) and [Configuration](https://github.com/MySecureHomelab/nines/wiki/Configuration).
 
 ## API
 
-Auth : `POST /api/auth/login` renvoie un `token` (et pose un cookie). Ensuite `Authorization: Bearer <token>`.
+Sign in, or create a personal token from **Account → API tokens**. Then send it as a bearer token:
 
-| Route | Accès |
-|---|---|
-| `POST /api/auth/register` | public si `ALLOW_REGISTER=true`, crée un `member` |
-| `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` | — |
-| `PUT /api/auth/password` `{current_password, new_password}` | connecté |
-| `GET/POST /api/groups`, `PATCH/DELETE /api/groups/{id}` | viewer / editor |
-| `GET/POST /api/apps` (`?group_id=`), `GET/PATCH/DELETE /api/apps/{id}` | viewer / editor |
-| `GET /api/apps/{id}/checks?limit=100` | viewer |
-| `GET/PUT /api/settings` `{instance_name, retention_days, remind_every_minutes, sla_target}` | admin |
-| `GET /api/notification-kinds` (schéma des 20 types) | viewer |
-| `GET/POST /api/channels`, `GET/PUT/DELETE /api/channels/{id}`, `POST /api/channels/{id}/test` | viewer / admin |
-| `GET /api/alerts?state=active\|resolved&app_id=`, `GET /api/alerts/{id}`, `POST /api/alerts/{id}/ack` | viewer / editor |
-| `GET /api/deliveries?channel_id=`, `POST /api/deliveries/{id}/retry` | viewer / editor |
-| `GET /api/incidents?state=open\|resolved&app_id=`, `POST /api/incidents` `{title, severity, status, message, public, app_ids}` | viewer / editor |
-| `GET/PATCH/DELETE /api/incidents/{id}`, `POST /api/incidents/{id}/updates` `{status, message}` | editor |
-| `GET/POST /api/maintenances`, `GET/PUT/DELETE /api/maintenances/{id}` | viewer / editor |
-| `GET/POST /api/oncall`, `PUT/DELETE /api/oncall/{id}` | viewer / editor |
-| `GET /api/reports/sla?month=YYYY-MM&format=csv` | viewer |
-| `GET/POST /api/tokens`, `DELETE /api/tokens/{id}` | connecté |
-| `GET/POST /api/users`, `PATCH/DELETE /api/users/{id}` | admin |
-| `GET /api/audit?actor=&before=` | admin |
-| `GET/POST /api/backup` | admin |
-| `GET /api/public/status?page=` | public |
-| `GET/POST /push/{token}` (heartbeat) | token de push |
+```bash
+TOKEN=nines_...
 
-Mot de passe admin perdu : `DELETE FROM users WHERE role='admin'` puis redémarrer, un nouveau est généré dans les logs.
+# Monitor a JSON health endpoint, retry once before counting a failure
+curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  http://localhost:8080/api/apps -d '{
+    "name": "API health",
+    "check_type": "http",
+    "url": "https://api.example.com/health",
+    "config": { "json_path": "$.status", "json_expected": "ok" },
+    "retries": 1,
+    "degraded_ms": 800
+  }'
+
+# Declare an incident on the status page
+curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  http://localhost:8080/api/incidents -d '{
+    "title": "Degraded search performance",
+    "severity": "medium",
+    "status": "investigating",
+    "message": "We are looking into slow search results.",
+    "public": true,
+    "app_ids": [3]
+  }'
+
+# Heartbeat from a cron job
+0 3 * * * /usr/local/bin/backup.sh && curl -fsS https://status.example.com/push/<token>
+```
+
+[`openapi.yaml`](openapi.yaml) describes every route, its schemas and the role it requires. Overview and more examples: [API](https://github.com/MySecureHomelab/nines/wiki/API).
+
+## Documentation
+
+The [wiki](https://github.com/MySecureHomelab/nines/wiki) covers every feature in detail:
+
+| Getting started | Monitoring and alerting | Communication | Access and operations |
+| --- | --- | --- | --- |
+| [Installation](https://github.com/MySecureHomelab/nines/wiki/Installation) | [Monitors](https://github.com/MySecureHomelab/nines/wiki/Monitors) | [Incidents](https://github.com/MySecureHomelab/nines/wiki/Incidents) | [Users and roles](https://github.com/MySecureHomelab/nines/wiki/Users-and-Roles) |
+| [Configuration](https://github.com/MySecureHomelab/nines/wiki/Configuration) | [Status and uptime](https://github.com/MySecureHomelab/nines/wiki/Status-and-Uptime) | [Maintenance](https://github.com/MySecureHomelab/nines/wiki/Maintenance) | [Authentication](https://github.com/MySecureHomelab/nines/wiki/Authentication) |
+| [Troubleshooting](https://github.com/MySecureHomelab/nines/wiki/Troubleshooting) | [Alerting](https://github.com/MySecureHomelab/nines/wiki/Alerting) | [Status pages](https://github.com/MySecureHomelab/nines/wiki/Status-Pages) | [Audit log](https://github.com/MySecureHomelab/nines/wiki/Audit-Log) |
+| [Security](https://github.com/MySecureHomelab/nines/wiki/Security) | [Notification channels](https://github.com/MySecureHomelab/nines/wiki/Notification-Channels) | | [SLA reports](https://github.com/MySecureHomelab/nines/wiki/SLA-Reports) |
+| [Multi-instance](https://github.com/MySecureHomelab/nines/wiki/Multi-Instance) | [On-call](https://github.com/MySecureHomelab/nines/wiki/On-Call) | | [Backup and restore](https://github.com/MySecureHomelab/nines/wiki/Backup-and-Restore) |
+| [API](https://github.com/MySecureHomelab/nines/wiki/API) | | | [Metrics](https://github.com/MySecureHomelab/nines/wiki/Metrics) |
+
+A GitHub Action rebuilds the wiki from the [`wiki/`](wiki) folder of this repository on every push to `main`. Edit the files here, not in the wiki UI.
+
+## Development
+
+```bash
+docker compose up -d mariadb
+cp .env.example .env && set -a && . ./.env && set +a
+cargo run -p nines-server            # http://localhost:8080
+cargo test -p nines-server
+cargo clippy -p nines-server
+```
+
+| Path | Content |
+| --- | --- |
+| `crates/nines-server/src` | Server: actix-web handlers, scheduler, monitors, notification workers |
+| `crates/nines-server/migrations` | SQL migrations (`NNNN_name.sql`), embedded at build time and applied at start-up |
+| `crates/nines-server/templates` | Server-rendered pages (askama) |
+| `crates/nines-server/assets` | CSS and dependency-free JavaScript |
+| `wiki/` | Documentation, mirrored to the GitHub wiki |
+| `openapi.yaml` | API specification |
+
+Stack: Rust 2024, actix-web 4, sqlx with MariaDB, askama, reqwest with rustls, hickory-resolver, surge-ping.
+
+Lost the admin password? Run `DELETE FROM users WHERE role = 'admin'` and restart. A new admin is created and its password is printed in the logs.
+
+## License
+
+MIT
