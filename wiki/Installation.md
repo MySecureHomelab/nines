@@ -49,12 +49,12 @@ Sign in at `/login` and change the password from **Account** (or
 ## Published image
 
 Releases are published to the GitHub Container Registry as
-`ghcr.io/mysecurehomelab/nines`, tagged with the version (`0.1.0`) and `latest`.
+`ghcr.io/mysecurehomelab/nines`, tagged with the version (`1.0.0`) and `latest`.
 To run it without building, replace `build: .` in `compose.yml` with:
 
 ```yaml
   server:
-    image: ghcr.io/mysecurehomelab/nines:0.1.0
+    image: ghcr.io/mysecurehomelab/nines:1.0.0
 ```
 
 Pin a version rather than `latest` in production, and read the

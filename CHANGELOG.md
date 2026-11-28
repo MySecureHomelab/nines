@@ -8,6 +8,11 @@ publishes it.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-28
+
+First stable release. The API (`openapi.yaml`), the label and annotation
+schema of auto-discovery, and the CLI commands are now considered stable.
+
 ### Added
 - `nines` command-line client (`crates/nines-cli`), authenticated with an API
   token: login, status (exit code 1 when an app is down), apps, incidents,
@@ -53,5 +58,6 @@ First release.
   metrics, multi-instance scheduling on one database.
 - JSON API described by `openapi.yaml`, documentation in the GitHub wiki.
 
-[Unreleased]: https://github.com/MySecureHomelab/nines/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/MySecureHomelab/nines/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/MySecureHomelab/nines/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/MySecureHomelab/nines/releases/tag/v0.1.0
