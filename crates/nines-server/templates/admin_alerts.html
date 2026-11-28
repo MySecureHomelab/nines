@@ -12,7 +12,7 @@
 {% if !has_channels %}
 <section class="panel callout">
   <span class="bt bt-lg callout-icon">{% call ui::icon("bell") %}{% endcall %}</span>
-  <div><h2>No notification channel yet</h2><p class="muted small">Alerts are tracked here, but nobody is told. Connect Slack, PagerDuty, email or any of the 20 channels.</p></div>
+  <div><h2>No notification channel</h2><p class="muted small">Alerts are recorded but not sent anywhere. Add a channel to notify Slack, PagerDuty, email or another integration.</p></div>
   <a class="btn btn-primary" href="/admin/channels/new">{% call ui::icon("plus") %}{% endcall %}Add a channel</a>
 </section>
 {% endif %}
@@ -26,7 +26,7 @@
 <section class="panel">
   <header class="panel-head"><h2>Active</h2><span class="label">{{ active.len() }} open</span></header>
   {% if active.is_empty() %}
-  <div class="empty all-clear"><span class="dot dot-up"></span><p>All clear. No app is alerting right now.</p></div>
+  <div class="empty all-clear"><span class="dot dot-up"></span><p>No active alerts.</p></div>
   {% else %}
   <div class="alert-list">
     {% for a in active %}

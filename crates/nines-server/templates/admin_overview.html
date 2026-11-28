@@ -19,7 +19,7 @@
 <section class="panel">
   <header class="panel-head"><h2>Recent failures</h2><span class="label">Last 8</span></header>
   {% if failures.is_empty() %}
-  <p class="empty">No failed checks. All quiet.</p>
+  <p class="empty">No failed checks.</p>
   {% else %}
   <ul class="log">
     {% for f in failures %}

@@ -8,7 +8,7 @@
     <div class="auth-form">
       <a class="auth-logo" href="/" aria-label="{{ instance }} status page">{% include "logo.svg" %}</a>
       <h1>{% if register %}Create your account{% else %}Sign in to {{ instance }}{% endif %}</h1>
-      <p class="muted">{% if register %}Members can follow the status of every service.{% else %}Welcome back. Enter your details below.{% endif %}</p>
+      <p class="muted">{% if register %}Members can follow the status of services.{% else %}Use your email and password.{% endif %}</p>
       {% if let Some(e) = error %}<p class="alert" role="alert">{{ e }}</p>{% endif %}
       <form method="post" action="{% if register %}/register{% else %}/login{% endif %}" class="stack">
         <label class="field">

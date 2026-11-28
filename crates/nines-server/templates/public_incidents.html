@@ -11,7 +11,7 @@
     {% for a in apps %}<a href="/incidents?app={{ a.0 }}"{% if a.2 %} aria-current="page"{% endif %}>{{ a.1 }}</a>{% endfor %}
   </nav>
   {% if incidents.is_empty() %}
-  <section class="panel empty"><p>No incidents reported. </p></section>
+  <section class="panel empty"><p>No incidents reported.</p></section>
   {% else %}
   <div class="hist-list">
     {% for c in incidents %}

@@ -10,9 +10,9 @@
 {% if channels.is_empty() %}
 <section class="panel empty-hero">
   <div class="brand-stack" aria-hidden="true">{% call b::brand("slack", "lg") %}{% endcall %}{% call b::brand("pagerduty", "lg") %}{% endcall %}{% call b::brand("discord", "lg") %}{% endcall %}{% call b::brand("telegram", "lg") %}{% endcall %}{% call b::brand("email", "lg") %}{% endcall %}</div>
-  <h2>Get told when something breaks</h2>
-  <p class="muted">Connect a channel, choose which apps it follows, and nines sends outage and recovery notifications, with retries.</p>
-  <a class="btn btn-primary" href="/admin/channels/new">{% call ui::icon("plus") %}{% endcall %}Add your first channel</a>
+  <h2>No notification channel</h2>
+  <p class="muted">Each channel follows a set of apps and receives a message when one goes down and when it recovers. Failed sends are retried.</p>
+  <a class="btn btn-primary" href="/admin/channels/new">{% call ui::icon("plus") %}{% endcall %}Add channel</a>
 </section>
 {% else %}
 <div class="chan-grid">

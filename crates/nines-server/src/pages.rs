@@ -1412,12 +1412,18 @@ pub async fn asset(path: web::Path<String>) -> HttpResponse {
             include_str!("../assets/app.js"),
             "text/javascript; charset=utf-8",
         ),
-        "logo.svg" => (include_str!("../templates/logo.svg"), "image/svg+xml"),
+        "logo.svg" => {
+            // Servi seul (favicon), le SVG n'hérite d'aucune couleur : gris lisible sur les deux thèmes.
+            return HttpResponse::Ok()
+                .content_type("image/svg+xml")
+                .insert_header((header::CACHE_CONTROL, "no-cache"))
+                .body(include_str!("../templates/logo.svg").replace("currentColor", "#8b8b94"));
+        }
         _ => return HttpResponse::NotFound().finish(),
     };
     HttpResponse::Ok()
         .content_type(ctype)
-        .insert_header((header::CACHE_CONTROL, "public, max-age=300"))
+        .insert_header((header::CACHE_CONTROL, "no-cache"))
         .body(body)
 }
 

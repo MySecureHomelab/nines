@@ -19,7 +19,7 @@
 <section class="panel">
   <header class="panel-head"><h2>In progress</h2><span class="label">{{ open.len() }} open</span></header>
   {% if open.is_empty() %}
-  <div class="empty all-clear"><span class="dot dot-up"></span><p>No incident in progress.</p></div>
+  <div class="empty all-clear"><span class="dot dot-up"></span><p>No open incidents.</p></div>
   {% else %}
   <div class="inc-list">
     {% for c in open %}
