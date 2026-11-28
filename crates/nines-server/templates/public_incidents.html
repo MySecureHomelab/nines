@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Incident history · {{ s.instance_name }}{% endblock %}
+{% block body_class %}public plain{% endblock %}
+{% block body %}
+{% include "_public_top.html" %}
+<main class="wrap public-page">
+  <h1>Incident history</h1>
+  <nav class="chips" aria-label="Filter by service">
+    <a href="/incidents"{% if !filtered %} aria-current="page"{% endif %}>All services</a>
+    {% for a in apps %}<a href="/incidents?app={{ a.0 }}"{% if a.2 %} aria-current="page"{% endif %}>{{ a.1 }}</a>{% endfor %}
+  </nav>
+  {% if incidents.is_empty() %}
+  <section class="panel empty"><p>No incidents reported. </p></section>
+  {% else %}
+  <div class="hist-list">
+    {% for c in incidents %}
+    <a class="hist-row" href="/incidents/{{ c.id }}">
+      <span class="hist-icon inc-ic-{{ c.severity }}" aria-hidden="true">!</span>
+      <strong class="ellipsis">{{ c.title }}</strong>
+      {% if c.severity == "critical" || c.severity == "high" %}{% call ui::sev(c.severity) %}{% endcall %}{% endif %}
+      {% call ui::stage_badge(c.status) %}{% endcall %}
+      <span class="mono faint small">{{ c.started_human }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</main>
+<footer class="wrap footer mono small faint"><span>Powered by nines</span><a href="/login">Sign in</a></footer>
+{% endblock %}

@@ -11,6 +11,7 @@
     <p class="mono muted small ellipsis"><a href="{{ app.url }}" target="_blank" rel="noopener noreferrer">{{ app.url }}</a> · {{ group }} · {{ app.check_type }}</p>
   </div>
   <div class="actions">
+    <a class="btn" href="/admin/incidents/new?app={{ app.id }}">{% call ui::icon("zap") %}{% endcall %}Declare incident</a>
     <a class="btn" href="/admin/apps/{{ app.id }}/edit">{% call ui::icon("edit") %}{% endcall %}Edit</a>
     <form method="post" action="/admin/apps/{{ app.id }}/toggle">
       <button class="btn" type="submit">{% if app.enabled %}{% call ui::icon("pause") %}{% endcall %}Pause{% else %}{% call ui::icon("play") %}{% endcall %}Resume{% endif %}</button>
@@ -21,6 +22,9 @@
   </div>
 </header>
 
+{% if let Some((iid, ititle)) = open_incident %}
+<a class="panel alert-banner inc-banner" href="/admin/incidents/{{ iid }}"><span class="pulse-dot" aria-hidden="true"></span><strong>Incident #{{ iid }} · {{ ititle }}</strong><span class="muted small">Post an update →</span></a>
+{% endif %}
 {% if let Some(aid) = open_alert %}
 <a class="panel alert-banner" href="/admin/alerts/{{ aid }}"><span class="pulse-dot" aria-hidden="true"></span><strong>Alert #{{ aid }} is open</strong><span class="muted small">View timeline and notifications →</span></a>
 {% endif %}

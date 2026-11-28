@@ -13,6 +13,7 @@
       <a href="/admin/groups"{% if shell.nav == "groups" %} aria-current="page"{% endif %}>{% call ui::icon("folder") %}{% endcall %}Groups</a>
       <span class="label nav-label">Alerting</span>
       <a href="/admin/alerts"{% if shell.nav == "alerts" %} aria-current="page"{% endif %}>{% call ui::icon("bell") %}{% endcall %}Alerts{% if shell.active_alerts > 0 %}<span class="badge" title="Active alerts">{{ shell.active_alerts }}</span>{% endif %}</a>
+      <a href="/admin/incidents"{% if shell.nav == "incidents" %} aria-current="page"{% endif %}>{% call ui::icon("zap") %}{% endcall %}Incidents{% if shell.open_incidents > 0 %}<span class="badge badge-warn" title="Open incidents">{{ shell.open_incidents }}</span>{% endif %}</a>
       <a href="/admin/channels"{% if shell.nav == "channels" %} aria-current="page"{% endif %}>{% call ui::icon("send") %}{% endcall %}Notifications</a>
       <span class="label nav-label">Instance</span>
       <a href="/admin/settings"{% if shell.nav == "settings" %} aria-current="page"{% endif %}>{% call ui::icon("sliders") %}{% endcall %}Settings</a>

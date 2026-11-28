@@ -1,0 +1,76 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}{{ i.title }} · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div class="min0">
+    <a class="back small" href="/admin/incidents">{% call ui::icon("back") %}{% endcall %}Incidents</a>
+    <h1 class="title-row">{{ i.title }} {% call ui::sev(i.severity) %}{% endcall %}</h1>
+    <p class="mono muted small">#{{ i.id }} · declared by {{ created_by }} · started {{ i.started_human }} · {% if i.resolved %}lasted{% else %}ongoing for{% endif %} {{ i.duration }}{% if !i.public %} · private{% endif %}</p>
+  </div>
+  <div class="actions">
+    {% if i.public %}<a class="btn" href="/incidents/{{ i.id }}" target="_blank" rel="noopener">{% call ui::icon("external") %}{% endcall %}Public page</a>{% endif %}
+    <form method="post" action="/admin/incidents/{{ i.id }}/delete" data-confirm="Delete this incident and all its updates?"><button class="btn btn-danger" type="submit">{% call ui::icon("trash") %}{% endcall %}Delete</button></form>
+  </div>
+</header>
+
+{% if let Some(e) = error %}<p class="alert page-alert" role="alert">{{ e }}</p>{% endif %}
+
+<ol class="stepper panel" aria-label="Resolution progress">
+  {% for s in stages %}<li class="st-{{ s.state }} stage-{{ s.key }}"><span class="st-dot">{% if s.state == "done" %}{% call ui::icon("check") %}{% endcall %}{% endif %}</span><span>{% call ui::stage(s.key.to_string()) %}{% endcall %}</span></li>{% endfor %}
+</ol>
+
+<div class="split split-wide">
+  <section class="panel">
+    <header class="panel-head"><h2>Post an update</h2><span class="label">Next resolution step</span></header>
+    <form method="post" action="/admin/incidents/{{ i.id }}/steps" class="form">
+      <div class="stage-picker">
+        {% for v in ["investigating", "identified", "monitoring", "resolved"] %}
+        <label class="stage-opt stage-{{ v }}"><input type="radio" name="status" value="{{ v }}"{% if next_status == v.to_string() %} checked{% endif %}><span>{% call ui::stage(v.to_string()) %}{% endcall %}</span></label>
+        {% endfor %}
+      </div>
+      <label class="field"><span class="sr-only">Message</span><textarea name="message" rows="4" maxlength="5000" placeholder="{% if i.resolved %}Reopen with an update…{% else %}What changed? E.g. “The root cause was identified, a fix is being deployed.”{% endif %}" required></textarea></label>
+      <div class="form-foot"><button class="btn btn-primary" type="submit">{% call ui::icon("send") %}{% endcall %}Post update</button></div>
+    </form>
+
+    <h2 class="section-title">Timeline</h2>
+    <ol class="steps">
+      {% for s in steps %}
+      <li class="stage-{{ s.status }}">
+        <span class="step-dot" aria-hidden="true"></span>
+        <div class="min0">
+          <p class="step-head">{% call ui::stage_badge(s.status) %}{% endcall %}<span class="mono faint small">{{ s.author }} · <time datetime="{{ s.at_iso }}" data-rel>{{ s.at_human }}</time></span></p>
+          <p class="step-msg">{{ s.message }}</p>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  <div class="stack">
+    <section class="panel">
+      <header class="panel-head"><h2>Affected apps</h2><span class="label">{{ affected.len() }}</span></header>
+      {% if affected.is_empty() %}<p class="faint small">None.</p>{% endif %}
+      <ul class="affected">{% for a in affected %}<li><a href="/admin/apps/{{ a.id }}"><i class="dot dot-{{ a.status }}"></i>{{ a.name }}</a>{% call ui::pill(a.status) %}{% endcall %}</li>{% endfor %}</ul>
+    </section>
+    {% if !alerts.is_empty() %}
+    <section class="panel">
+      <header class="panel-head"><h2>Linked alerts</h2><span class="label">{{ alerts.len() }}</span></header>
+      <ul class="affected">{% for a in alerts %}<li><a href="/admin/alerts/{{ a.0 }}">#{{ a.0 }} · {{ a.1 }}</a>{% if a.2 %}{% call ui::pill("active") %}{% endcall %}{% else %}{% call ui::pill("resolved") %}{% endcall %}{% endif %}</li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+    <details class="panel">
+      <summary><h2>Edit incident</h2><span class="label">Title, severity, apps</span></summary>
+      <form method="post" action="/admin/incidents/{{ i.id }}/edit" class="form edit-form">
+        <label class="field"><span>Title</span><span class="input"><input name="title" value="{{ i.title }}" maxlength="200" required></span></label>
+        {% let current_severity = i.severity.as_str() %}{% include "_severity_picker.html" %}
+        <fieldset class="picks"><legend class="label">Affected apps</legend>
+          {% for a in apps %}<label class="pick"><input type="checkbox" name="apps" value="{{ a.id }}"{% if a.selected %} checked{% endif %}><span>{{ a.name }}</span><small class="faint">{{ a.hint }}</small></label>{% endfor %}
+        </fieldset>
+        <label class="check"><input type="checkbox" name="public"{% if i.public %} checked{% endif %}><span>Show on the public status page</span></label>
+        <div class="form-foot"><button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}Save</button></div>
+      </form>
+    </details>
+  </div>
+</div>
+{% endblock %}

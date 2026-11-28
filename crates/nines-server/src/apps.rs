@@ -122,6 +122,7 @@ pub struct App {
     pub interval_seconds: u32,
     pub timeout_seconds: u32,
     pub alert_after: u8,
+    pub auto_incident: String,
     pub status: String,
     pub last_checked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -133,7 +134,8 @@ macro_rules! app_select {
     ($tail:literal) => {
         concat!(
             "SELECT id, group_id, name, enabled, CAST(check_type AS CHAR) AS check_type, url,
-             expected_status, interval_seconds, timeout_seconds, alert_after, CAST(status AS CHAR) AS status,
+             expected_status, interval_seconds, timeout_seconds, alert_after,
+             CAST(auto_incident AS CHAR) AS auto_incident, CAST(status AS CHAR) AS status,
              last_checked_at, created_at, updated_at FROM apps ",
             $tail
         )
@@ -150,6 +152,7 @@ pub struct AppFields {
     pub interval_seconds: u32,
     pub timeout_seconds: u32,
     pub alert_after: u8,
+    pub auto_incident: String,
 }
 
 impl AppFields {
@@ -180,6 +183,13 @@ impl AppFields {
                 "timeout_seconds must be 1 to 60 and below interval_seconds".into(),
             ));
         }
+        if self.auto_incident != "off"
+            && !crate::incidents::SEVERITIES.contains(&self.auto_incident.as_str())
+        {
+            return Err(ApiError::BadRequest(
+                "auto_incident must be off, low, medium, high or critical".into(),
+            ));
+        }
         if !(1..=20).contains(&self.alert_after) {
             return Err(ApiError::BadRequest("alert_after must be 1 to 20".into()));
         }
@@ -197,6 +207,7 @@ pub struct CreateApp {
     interval_seconds: Option<u32>,
     timeout_seconds: Option<u32>,
     alert_after: Option<u8>,
+    auto_incident: Option<String>,
 }
 
 /// Distingue `"group_id": null` (retirer du groupe) d'un champ absent (ne rien changer).
@@ -215,6 +226,7 @@ pub struct PatchApp {
     interval_seconds: Option<u32>,
     timeout_seconds: Option<u32>,
     alert_after: Option<u8>,
+    auto_incident: Option<String>,
 }
 
 pub async fn fetch_app(pool: &MySqlPool, id: u64) -> ApiResult<App> {
@@ -266,6 +278,7 @@ pub async fn create_app(
         interval_seconds: b.interval_seconds.unwrap_or(60),
         timeout_seconds: b.timeout_seconds.unwrap_or(10),
         alert_after: b.alert_after.unwrap_or(2),
+        auto_incident: b.auto_incident.unwrap_or_else(|| "off".into()),
     }
     .validate()?;
     let id = insert_app(pool.get_ref(), &f).await?;
@@ -274,8 +287,8 @@ pub async fn create_app(
 
 pub async fn insert_app(pool: &MySqlPool, f: &AppFields) -> ApiResult<u64> {
     let res = sqlx::query(
-        "INSERT INTO apps (group_id, name, enabled, url, expected_status, interval_seconds, timeout_seconds, alert_after)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO apps (group_id, name, enabled, url, expected_status, interval_seconds, timeout_seconds, alert_after, auto_incident)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(f.group_id)
     .bind(&f.name)
@@ -285,6 +298,7 @@ pub async fn insert_app(pool: &MySqlPool, f: &AppFields) -> ApiResult<u64> {
     .bind(f.interval_seconds)
     .bind(f.timeout_seconds)
     .bind(f.alert_after)
+    .bind(&f.auto_incident)
     .execute(pool)
     .await?;
     Ok(res.last_insert_id())
@@ -294,7 +308,7 @@ pub async fn insert_app(pool: &MySqlPool, f: &AppFields) -> ApiResult<u64> {
 pub async fn save_app(pool: &MySqlPool, id: u64, f: &AppFields) -> ApiResult<()> {
     sqlx::query(
         "UPDATE apps SET group_id = ?, name = ?, enabled = ?, url = ?, expected_status = ?,
-         interval_seconds = ?, timeout_seconds = ?, alert_after = ?, next_check_at = NOW(3) WHERE id = ?",
+         interval_seconds = ?, timeout_seconds = ?, alert_after = ?, auto_incident = ?, next_check_at = NOW(3) WHERE id = ?",
     )
     .bind(f.group_id)
     .bind(&f.name)
@@ -304,6 +318,7 @@ pub async fn save_app(pool: &MySqlPool, id: u64, f: &AppFields) -> ApiResult<()>
     .bind(f.interval_seconds)
     .bind(f.timeout_seconds)
     .bind(f.alert_after)
+    .bind(&f.auto_incident)
     .bind(id)
     .execute(pool)
     .await?;
@@ -339,6 +354,7 @@ pub async fn update_app(
         interval_seconds: p.interval_seconds.unwrap_or(cur.interval_seconds),
         timeout_seconds: p.timeout_seconds.unwrap_or(cur.timeout_seconds),
         alert_after: p.alert_after.unwrap_or(cur.alert_after),
+        auto_incident: p.auto_incident.unwrap_or(cur.auto_incident),
     }
     .validate()?;
     save_app(pool.get_ref(), id, &f).await?;

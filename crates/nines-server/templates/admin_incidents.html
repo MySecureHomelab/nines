@@ -1,0 +1,59 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Incidents · {{ shell.instance }}{% endblock %}
+{% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><span class="label">Alerting</span><h1>Incidents</h1></div>
+  <div class="actions">
+    <a class="btn" href="/incidents" target="_blank" rel="noopener">{% call ui::icon("external") %}{% endcall %}Public history</a>
+    <a class="btn btn-primary" href="/admin/incidents/new">{% call ui::icon("plus") %}{% endcall %}Declare incident</a>
+  </div>
+</header>
+<section class="stats stats-4">
+  {% for st in stats %}
+  <div class="stat"><span class="label">{{ st.label }}</span><strong class="tone-{{ st.tone }}">{{ st.value }}</strong><span class="mono faint small">{{ st.hint }}</span></div>
+  {% endfor %}
+</section>
+
+<section class="panel">
+  <header class="panel-head"><h2>In progress</h2><span class="label">{{ open.len() }} open</span></header>
+  {% if open.is_empty() %}
+  <div class="empty all-clear"><span class="dot dot-up"></span><p>No incident in progress.</p></div>
+  {% else %}
+  <div class="inc-list">
+    {% for c in open %}
+    <div class="inc-row">
+      {% call ui::sev(c.severity) %}{% endcall %}
+      {% let base = "/admin/incidents" %}{% include "_incident_card.html" %}
+      <span class="inc-flags mono faint small">{% if c.source == "auto" %}auto{% else %}manual{% endif %}{% if !c.public %} · private{% endif %}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <header class="panel-head"><h2>Resolved</h2><span class="label">Last 50</span></header>
+  {% if resolved.is_empty() %}
+  <p class="empty">No resolved incident yet.</p>
+  {% else %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Incident</th><th>Severity</th><th class="hide-sm">Apps</th><th>Duration</th><th>Started</th></tr></thead>
+      <tbody>
+        {% for c in resolved %}
+        <tr>
+          <td><a class="row-link" href="/admin/incidents/{{ c.id }}"><strong>{{ c.title }}</strong><span class="mono faint small">#{{ c.id }} · {% if c.source == "auto" %}auto{% else %}manual{% endif %}{% if !c.public %} · private{% endif %}</span></a></td>
+          <td>{% call ui::sev(c.severity) %}{% endcall %}</td>
+          <td class="hide-sm"><span class="muted small ellipsis">{% for a in c.apps %}{{ a }}{% if !loop.last %}, {% endif %}{% endfor %}</span></td>
+          <td class="mono">{{ c.duration }}</td>
+          <td class="mono faint small"><time datetime="{{ c.started_iso }}" data-rel>{{ c.started_human }}</time></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

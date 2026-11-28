@@ -145,6 +145,7 @@ pub struct Shell {
     pub is_admin: bool,
     pub nav: &'static str,
     pub active_alerts: i64,
+    pub open_incidents: i64,
 }
 
 pub async fn shell(
@@ -152,14 +153,18 @@ pub async fn shell(
     user: &AuthUser,
     nav: &'static str,
 ) -> Result<Shell, PageError> {
-    let active_alerts = if user.role == "admin" {
-        sqlx::query_scalar("SELECT COUNT(*) FROM alerts WHERE resolved_at IS NULL")
-            .fetch_one(pool)
-            .await?
+    let (active_alerts, open_incidents): (i64, i64) = if user.role == "admin" {
+        sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM alerts WHERE resolved_at IS NULL),
+                    (SELECT COUNT(*) FROM incidents WHERE status <> 'resolved')",
+        )
+        .fetch_one(pool)
+        .await?
     } else {
-        0
+        (0, 0)
     };
     Ok(Shell {
+        open_incidents,
         active_alerts,
         instance: settings::load(pool).await?.instance_name,
         email: user.email.clone(),
@@ -331,6 +336,8 @@ struct PublicPage {
     groups: Vec<PubGroup>,
     updated: String,
     updated_iso: String,
+    active_incidents: Vec<crate::pages_incidents::IncidentCard>,
+    recent_incidents: Vec<crate::pages_incidents::IncidentCard>,
 }
 
 const PUBLIC_DAYS: i64 = 90;
@@ -401,8 +408,12 @@ pub async fn public(pool: Data<MySqlPool>) -> PageResult {
         "down" => ("down", "Major outage"),
         _ => ("none", "Awaiting first checks"),
     };
+    let (active_incidents, recent_incidents) =
+        crate::pages_incidents::public_summary(&pool).await?;
     let now = Utc::now();
     render(PublicPage {
+        active_incidents,
+        recent_incidents,
         s,
         banner,
         banner_text,
@@ -852,6 +863,7 @@ struct AppDetail {
     checks: Vec<CheckRow>,
     channels: Vec<(u64, String, String)>,
     open_alert: Option<u64>,
+    open_incident: Option<(u64, String)>,
 }
 
 async fn app_window(
@@ -937,9 +949,17 @@ pub async fn app_detail(
     .bind(id)
     .fetch_optional(pool.get_ref())
     .await?;
+    let open_incident: Option<(u64, String)> = sqlx::query_as(
+        "SELECT i.id, i.title FROM incidents i JOIN incident_apps ia ON ia.incident_id = i.id
+         WHERE ia.app_id = ? AND i.status <> 'resolved' ORDER BY i.id DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(pool.get_ref())
+    .await?;
     render(AppDetail {
         channels,
         open_alert,
+        open_incident,
         shell: shell(&pool, &user, "apps").await?,
         status: if app.enabled {
             app.status.clone()
@@ -1016,6 +1036,7 @@ pub struct AppForm {
     interval_seconds: String,
     timeout_seconds: String,
     alert_after: String,
+    auto_incident: String,
     enabled: Option<String>,
 }
 
@@ -1055,6 +1076,7 @@ impl AppForm {
             timeout_seconds: num(&self.timeout_seconds, "timeout")?,
             alert_after: u8::try_from(num(&self.alert_after, "alert after")?)
                 .map_err(|_| ApiError::BadRequest("alert after must be 1 to 20".into()))?,
+            auto_incident: self.auto_incident.clone(),
         }
         .validate()
     }
@@ -1110,6 +1132,7 @@ pub async fn app_new(
         interval_seconds: "60".into(),
         timeout_seconds: "10".into(),
         alert_after: "2".into(),
+        auto_incident: "off".into(),
         enabled: Some("on".into()),
         ..Default::default()
     };
@@ -1152,6 +1175,7 @@ pub async fn app_edit(
         interval_seconds: a.interval_seconds.to_string(),
         timeout_seconds: a.timeout_seconds.to_string(),
         alert_after: a.alert_after.to_string(),
+        auto_incident: a.auto_incident,
         enabled: a.enabled.then(|| "on".into()),
     };
     app_form_page(&pool, &user, Some(id), f, None).await

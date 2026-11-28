@@ -114,6 +114,7 @@ struct AlertDb {
     acknowledged_at: Option<DateTime<Utc>>,
     notified: i64,
     failed: i64,
+    incident_id: Option<u64>,
 }
 
 macro_rules! alert_select {
@@ -122,7 +123,8 @@ macro_rules! alert_select {
             "SELECT al.id, al.app_id, a.name AS app_name, al.started_at, al.resolved_at, al.cause,
                     u.email AS acked_by, al.acknowledged_at,
                     (SELECT COUNT(*) FROM notification_deliveries d WHERE d.alert_id = al.id AND d.status = 'sent') AS notified,
-                    (SELECT COUNT(*) FROM notification_deliveries d WHERE d.alert_id = al.id AND d.status = 'failed') AS failed
+                    (SELECT COUNT(*) FROM notification_deliveries d WHERE d.alert_id = al.id AND d.status = 'failed') AS failed,
+                    al.incident_id
              FROM alerts al JOIN apps a ON a.id = al.app_id LEFT JOIN users u ON u.id = al.acknowledged_by ",
             $tail
         )
@@ -300,6 +302,7 @@ struct AlertDetail {
     app_name: String,
     resolved: bool,
     acked: bool,
+    incident_id: Option<u64>,
     duration: String,
     started_human: String,
     cause: String,
@@ -419,6 +422,7 @@ pub async fn alert_detail(
         app_name: a.app_name,
         resolved: a.resolved_at.is_some(),
         acked: a.acknowledged_at.is_some(),
+        incident_id: a.incident_id,
         duration: duration_until(a.started_at, a.resolved_at),
         started_human: human(a.started_at),
         cause: a.cause.unwrap_or_default(),

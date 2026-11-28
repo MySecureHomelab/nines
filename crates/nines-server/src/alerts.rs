@@ -7,7 +7,8 @@ use sqlx::{MySql, MySqlPool, Transaction};
 use crate::auth::Admin;
 use crate::channels;
 use crate::error::{ApiError, ApiResult};
-use crate::notify::Event;
+use crate::incidents;
+use crate::notify::{Event, human_duration};
 
 /// Résultat d'un check tel que le moteur en a besoin.
 pub struct CheckResult<'a> {
@@ -24,6 +25,7 @@ struct AppState {
     group_name: Option<String>,
     alert_after: u8,
     consecutive_failures: u32,
+    auto_incident: String,
 }
 
 /// À appeler dans la transaction qui enregistre le check.
@@ -35,7 +37,8 @@ pub async fn on_check(
     c: &CheckResult<'_>,
 ) -> Result<(), sqlx::Error> {
     let app: AppState = sqlx::query_as(
-        "SELECT a.name, a.url, g.name AS group_name, a.alert_after, a.consecutive_failures
+        "SELECT a.name, a.url, g.name AS group_name, a.alert_after, a.consecutive_failures,
+                CAST(a.auto_incident AS CHAR) AS auto_incident
          FROM apps a LEFT JOIN app_groups g ON g.id = a.group_id WHERE a.id = ? FOR UPDATE",
     )
     .bind(app_id)
@@ -91,6 +94,16 @@ pub async fn on_check(
             ev.alert_id = Some(id);
             ev.started_at = Some(started);
             ev.link = channels::public_link(&format!("/admin/alerts/{id}"));
+            incidents::on_alert_opened(
+                tx,
+                app_id,
+                &ev.app_name,
+                id,
+                c.error,
+                &app.auto_incident,
+                failures,
+            )
+            .await?;
             enqueue(tx, app_id, id, &ev).await
         }
         (true, Some((id, started, cause))) => {
@@ -109,6 +122,8 @@ pub async fn on_check(
             ev.resolved_at = Some(resolved);
             ev.cause = cause;
             ev.link = channels::public_link(&format!("/admin/alerts/{id}"));
+            let down_for = human_duration((resolved - started).num_seconds());
+            incidents::on_alert_resolved(tx, id, &ev.app_name, &down_for).await?;
             enqueue(tx, app_id, id, &ev).await
         }
         _ => Ok(()),

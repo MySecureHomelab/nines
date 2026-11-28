@@ -26,6 +26,10 @@
   </div>
   <label class="field"><span>Alert after</span><span class="input"><input type="number" name="alert_after" value="{{ f.alert_after }}" min="1" max="20" required><span class="faint small">consecutive failures</span></span>
     <small class="faint">Filters out one-off blips: notifications go out only after this many failed checks in a row.</small></label>
+  <label class="field"><span>Auto-declare incident</span><span class="input"><select name="auto_incident">
+      {% for (v, l) in [("off", "Off · alerts only"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("critical", "Critical")] %}<option value="{{ v }}"{% if f.auto_incident == *v %} selected{% endif %}>{{ l }}</option>{% endfor %}
+    </select></span>
+    <small class="faint">When an alert opens, declare an incident with this severity (or attach to the open one). It resolves itself when the app is back.</small></label>
   <label class="check"><input type="checkbox" name="enabled"{% if enabled %} checked{% endif %}><span>Monitoring enabled</span></label>
   <div class="form-foot">
     <a class="btn btn-ghost" href="{% if let Some(id) = edit_id %}/admin/apps/{{ id }}{% else %}/admin/apps{% endif %}">Cancel</a>

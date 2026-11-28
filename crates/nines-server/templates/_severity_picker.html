@@ -1,0 +1,8 @@
+<fieldset class="field">
+  <legend>Severity</legend>
+  <div class="sev-picker">
+    {% for (v, l, d) in [("low", "Low", "Minor impact, workaround exists"), ("medium", "Medium", "Some users or features affected"), ("high", "High", "Major feature down for many users"), ("critical", "Critical", "Full outage or data at risk")] %}
+    <label class="sev-opt sev-opt-{{ v }}"><input type="radio" name="severity" value="{{ v }}"{% if current_severity == v.to_string() %} checked{% endif %} required><span class="sev-name"><i></i>{{ l }}</span><small class="faint">{{ d }}</small></label>
+    {% endfor %}
+  </div>
+</fieldset>

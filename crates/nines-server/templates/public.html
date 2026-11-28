@@ -30,6 +30,14 @@
 </header>
 
 <main class="wrap public-main">
+  {% if !active_incidents.is_empty() %}
+  <section class="pub-section">
+    <h2>Active incidents</h2>
+    <div class="inc-list">
+      {% for c in active_incidents %}{% let base = "/incidents" %}{% include "_incident_card.html" %}{% endfor %}
+    </div>
+  </section>
+  {% endif %}
   {% if groups.is_empty() %}
   <section class="panel empty"><p>No services are monitored yet.</p></section>
   {% endif %}
@@ -48,6 +56,14 @@
     {% endfor %}
   </section>
   {% endfor %}
+  <section class="pub-section">
+    <header class="pub-section-head"><h2>Recent incidents</h2><a class="link small" href="/incidents">View all →</a></header>
+    {% if recent_incidents.is_empty() %}
+    <p class="muted small">No incidents in the last 7 days.</p>
+    {% else %}
+    <div class="inc-list">{% for c in recent_incidents %}{% let base = "/incidents" %}{% include "_incident_card.html" %}{% endfor %}</div>
+    {% endif %}
+  </section>
   <ul class="legend mono small faint" aria-label="Legend">
     <li><i class="sq b-up"></i>No downtime</li>
     <li><i class="sq b-warn"></i>Partial</li>
@@ -57,6 +73,6 @@
 </main>
 <footer class="wrap footer mono small faint">
   <span>Powered by nines</span>
-  <a href="/login">Sign in</a>
+  <span><a href="/incidents">Incident history</a> · <a href="/login">Sign in</a></span>
 </footer>
 {% endblock %}

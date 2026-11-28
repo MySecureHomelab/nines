@@ -1,0 +1,12 @@
+{% import "ui.html" as ui %}
+<a class="inc-card inc-{{ c.severity }}{% if c.resolved %} is-resolved{% endif %}" href="{{ base }}/{{ c.id }}">
+  <div class="inc-main">
+    <div class="inc-title"><strong>{{ c.title }}</strong></div>
+    {% if !c.apps.is_empty() %}<ul class="tags">{% for a in c.apps %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
+    {% if !c.last_message.is_empty() %}<p class="muted small inc-last">{{ c.last_message }}</p>{% endif %}
+  </div>
+  <div class="inc-side">
+    {% call ui::stage_badge(c.status) %}{% endcall %}
+    <span class="mono faint small">{% if c.resolved %}lasted {{ c.duration }}{% else %}<time datetime="{{ c.started_iso }}" data-rel>{{ c.started_human }}</time>{% endif %}</span>
+  </div>
+</a>

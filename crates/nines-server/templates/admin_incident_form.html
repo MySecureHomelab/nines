@@ -1,0 +1,32 @@
+{% extends "admin.html" %}
+{% import "ui.html" as ui %}
+{% block title %}Declare incident · {{ shell.instance }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div><a class="back small" href="/admin/incidents">{% call ui::icon("back") %}{% endcall %}Incidents</a><h1>Declare an incident</h1></div>
+</header>
+{% if let Some(e) = error %}<p class="alert page-alert" role="alert">{{ e }}</p>{% endif %}
+<form method="post" action="/admin/incidents/new" class="form-split">
+  <section class="panel form">
+    <label class="field"><span>Title</span><span class="input"><input name="title" value="{{ f.title }}" maxlength="200" placeholder="Elevated errors on the API" required autofocus></span></label>
+    {% let current_severity = f.severity.as_str() %}{% include "_severity_picker.html" %}
+    <label class="field"><span>Status</span><span class="input"><select name="status">
+      {% for v in ["investigating", "identified", "monitoring"] %}<option value="{{ v }}"{% if f.status == *v %} selected{% endif %}>{% call ui::stage(v.to_string()) %}{% endcall %}</option>{% endfor %}
+    </select></span></label>
+    <label class="field"><span>First update</span><textarea name="message" rows="5" maxlength="5000" placeholder="We are investigating reports of…" required>{{ f.message }}</textarea><small class="faint">Shown on the status page if the incident is public.</small></label>
+    <label class="check"><input type="checkbox" name="public"{% if f.public %} checked{% endif %}><span>Show on the public status page</span></label>
+  </section>
+  <section class="panel form">
+    <header class="panel-head"><h2>Affected apps</h2></header>
+    <fieldset class="picks">
+      <legend class="sr-only">Affected apps</legend>
+      {% if apps.is_empty() %}<p class="faint small">No apps yet.</p>{% endif %}
+      {% for a in apps %}<label class="pick"><input type="checkbox" name="apps" value="{{ a.id }}"{% if a.selected %} checked{% endif %}><span>{{ a.name }}</span><small class="faint">{{ a.hint }}</small></label>{% endfor %}
+    </fieldset>
+    <div class="form-foot">
+      <a class="btn btn-ghost" href="/admin/incidents">Cancel</a>
+      <button class="btn btn-primary" type="submit">{% call ui::icon("check") %}{% endcall %}Declare incident</button>
+    </div>
+  </section>
+</form>
+{% endblock %}

@@ -17,9 +17,11 @@ mod channels;
 mod checker;
 mod crypto;
 mod error;
+mod incidents;
 mod notify;
 mod pages;
 mod pages_alerting;
+mod pages_incidents;
 mod settings;
 mod svg;
 mod users;
@@ -109,6 +111,8 @@ async fn main() -> std::io::Result<()> {
             .route("/register", web::get().to(pages::register_page))
             .route("/register", web::post().to(pages::register_submit))
             .route("/logout", web::post().to(pages::logout))
+            .route("/incidents", web::get().to(pages_incidents::public_history))
+            .route("/incidents/{id}", web::get().to(pages_incidents::public_detail))
             .route("/account", web::get().to(pages::account))
             .route("/account/password", web::post().to(pages::account_password))
             .service(
@@ -139,7 +143,14 @@ async fn main() -> std::io::Result<()> {
                     .route("/channels/{id}", web::get().to(pages_alerting::channel_edit))
                     .route("/channels/{id}", web::post().to(pages_alerting::channel_update))
                     .route("/channels/{id}/test", web::post().to(pages_alerting::channel_test))
-                    .route("/channels/{id}/delete", web::post().to(pages_alerting::channel_delete)),
+                    .route("/channels/{id}/delete", web::post().to(pages_alerting::channel_delete))
+                    .route("/incidents", web::get().to(pages_incidents::list))
+                    .route("/incidents/new", web::get().to(pages_incidents::new))
+                    .route("/incidents/new", web::post().to(pages_incidents::create))
+                    .route("/incidents/{id}", web::get().to(pages_incidents::detail))
+                    .route("/incidents/{id}/steps", web::post().to(pages_incidents::post_step))
+                    .route("/incidents/{id}/edit", web::post().to(pages_incidents::edit))
+                    .route("/incidents/{id}/delete", web::post().to(pages_incidents::delete)),
             )
             .default_service(web::to(|| async {
                 Err::<HttpResponse, _>(pages::PageError::from(error::ApiError::NotFound))
@@ -168,6 +179,12 @@ async fn main() -> std::io::Result<()> {
                     .route("/channels/{id}", web::put().to(channels::api_update))
                     .route("/channels/{id}", web::delete().to(channels::api_delete))
                     .route("/channels/{id}/test", web::post().to(channels::api_test))
+                    .route("/incidents", web::get().to(incidents::api_list))
+                    .route("/incidents", web::post().to(incidents::api_create))
+                    .route("/incidents/{id}", web::get().to(incidents::api_get))
+                    .route("/incidents/{id}", web::patch().to(incidents::api_update))
+                    .route("/incidents/{id}", web::delete().to(incidents::api_delete))
+                    .route("/incidents/{id}/updates", web::post().to(incidents::api_step))
                     .route("/alerts", web::get().to(alerts::api_list))
                     .route("/alerts/{id}", web::get().to(alerts::api_get))
                     .route("/alerts/{id}/ack", web::post().to(alerts::api_ack))
