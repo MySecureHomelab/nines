@@ -227,6 +227,108 @@
     apply();
   });
 
+  // Barres d'uptime : cliquer-glisser pour résumer une période (un clic = un jour).
+  const T = {
+    en: { days: (n) => (n > 1 ? `${n} days` : "1 day"), down: "down", degraded: "degraded", issues: (n) => (n > 1 ? `${n} days with issues` : "1 day with issues"), none: "No data for this period", clear: "Clear selection", noIssue: "No downtime" },
+    fr: { days: (n) => (n > 1 ? `${n} jours` : "1 jour"), down: "de panne", degraded: "dégradé", issues: (n) => (n > 1 ? `${n} jours avec incident` : "1 jour avec incident"), none: "Pas de données sur cette période", clear: "Effacer la sélection", noIssue: "Aucune coupure" },
+  };
+  const lang = document.documentElement.lang === "fr" ? "fr" : "en";
+  const t = T[lang];
+  const fmtDay = new Intl.DateTimeFormat(lang, { month: "short", day: "numeric", timeZone: "UTC" });
+  const dur = (min) => (min >= 120 ? `~${Math.round(min / 60)} h` : `~${Math.max(1, Math.round(min))} min`);
+  let selecting = 0;
+  document.querySelectorAll("svg[data-bars]").forEach((svg) => {
+    const bars = [...svg.querySelectorAll("g[data-day]")];
+    if (!bars.length) return;
+    const panel = document.createElement("div");
+    panel.className = "bars-range";
+    panel.hidden = true;
+    panel.setAttribute("role", "status");
+    (svg.nextElementSibling && svg.nextElementSibling.classList.contains("svc-axis") ? svg.nextElementSibling : svg).after(panel);
+    const at = (e) => {
+      const r = svg.getBoundingClientRect();
+      return Math.min(bars.length - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * bars.length)));
+    };
+    let start = null;
+    const paint = (a, b) => {
+      const [lo, hi] = a <= b ? [a, b] : [b, a];
+      svg.classList.add("has-sel");
+      bars.forEach((g, i) => g.classList.toggle("sel", i >= lo && i <= hi));
+      return [lo, hi];
+    };
+    const clear = () => {
+      svg.classList.remove("has-sel");
+      bars.forEach((g) => g.classList.remove("sel"));
+      if (!panel.hidden) selecting--;
+      panel.hidden = true;
+    };
+    const summary = (lo, hi) => {
+      let up = 0, deg = 0, total = 0, downMin = 0, degMin = 0, bad = 0;
+      for (const g of bars.slice(lo, hi + 1)) {
+        const d = g.dataset;
+        if (!d.total) continue;
+        const [u, dg, tt, m] = [+d.up, +d.degraded, +d.total, +d.minutes];
+        up += u; deg += dg; total += tt;
+        downMin += ((tt - u) / tt) * m;
+        degMin += (dg / tt) * m;
+        if (u < tt || dg > 0) bad++;
+      }
+      const from = fmtDay.format(new Date(bars[lo].dataset.day));
+      const to = fmtDay.format(new Date(bars[hi].dataset.day));
+      const head = `${lo === hi ? from : `${from} – ${to}`} · ${t.days(hi - lo + 1)}`;
+      if (!total) return [head, t.none];
+      const pct = up >= total ? "100%" : `${(Math.floor((up / total) * 10000) / 100).toFixed(2)}%`;
+      const parts = [pct];
+      parts.push(downMin >= 0.5 ? `${dur(downMin)} ${t.down}` : t.noIssue);
+      if (degMin >= 0.5) parts.push(`${dur(degMin)} ${t.degraded}`);
+      if (bad && lo !== hi) parts.push(t.issues(bad));
+      return [head, parts.join(" · ")];
+    };
+    const show = (lo, hi) => {
+      const [head, body] = summary(lo, hi);
+      panel.replaceChildren();
+      const h = document.createElement("strong");
+      h.textContent = head;
+      const b = document.createElement("span");
+      b.className = "mono";
+      b.textContent = body;
+      const x = document.createElement("button");
+      x.type = "button";
+      x.className = "bars-clear";
+      x.setAttribute("aria-label", t.clear);
+      x.textContent = "×";
+      x.addEventListener("click", clear);
+      panel.append(h, b, x);
+      if (panel.hidden) selecting++;
+      panel.hidden = false;
+    };
+    svg.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      start = at(e);
+      svg.setPointerCapture(e.pointerId);
+      const [lo, hi] = paint(start, start);
+      show(lo, hi);
+    });
+    svg.addEventListener("pointermove", (e) => {
+      if (start === null) return;
+      const [lo, hi] = paint(start, at(e));
+      show(lo, hi);
+    });
+    const end = () => { start = null; };
+    svg.addEventListener("pointerup", end);
+    svg.addEventListener("pointercancel", end);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") clear(); });
+  });
+
+  // Rechargement périodique des pages publiques, suspendu tant qu'une période est sélectionnée.
+  const refresh = document.querySelector('meta[name="nines-refresh"]');
+  if (refresh) {
+    const every = Math.max(10, +refresh.content || 60) * 1000;
+    const tick = () => (selecting > 0 || document.hidden ? setTimeout(tick, 5000) : window.location.reload());
+    setTimeout(tick, every);
+  }
+
   document.querySelectorAll("[data-print]").forEach((b) => b.addEventListener("click", () => window.print()));
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-confirm-click]");

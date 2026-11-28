@@ -33,10 +33,10 @@ pub async fn setting_i64(pool: &MySqlPool, key: &str, default: i64) -> i64 {
 /// Recalcule les agrégats des `days` derniers jours depuis la table brute.
 pub async fn rollup(pool: &MySqlPool, days: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO check_daily (app_id, day, up, total, latency_sum, latency_count)
-         SELECT app_id, DATE(checked_at), SUM(status <> 'down'), COUNT(*), COALESCE(SUM(latency_ms), 0), COUNT(latency_ms)
+        "INSERT INTO check_daily (app_id, day, up, degraded, total, latency_sum, latency_count)
+         SELECT app_id, DATE(checked_at), SUM(status <> 'down'), SUM(status = 'degraded'), COUNT(*), COALESCE(SUM(latency_ms), 0), COUNT(latency_ms)
          FROM checks WHERE checked_at >= UTC_DATE() - INTERVAL ? DAY GROUP BY app_id, DATE(checked_at)
-         ON DUPLICATE KEY UPDATE up = VALUES(up), total = VALUES(total),
+         ON DUPLICATE KEY UPDATE up = VALUES(up), degraded = VALUES(degraded), total = VALUES(total),
                                  latency_sum = VALUES(latency_sum), latency_count = VALUES(latency_count)",
     )
     .bind(days)

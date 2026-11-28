@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block lang %}{{ c.lang }}{% endblock %}
 {% block title %}{{ i.title }} · {{ c.title }}{% endblock %}
 {% block head %}{% if !i.resolved %}<meta http-equiv="refresh" content="60">{% endif %}{% include "_public_head.html" %}{% endblock %}
 {% block body_class %}public plain{% endblock %}

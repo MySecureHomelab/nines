@@ -25,26 +25,56 @@ pub fn tone(p: Option<f64>) -> &'static str {
     }
 }
 
-/// Une barre par jour, colorée selon l'uptime du jour.
-pub fn uptime_bars(days: &[(NaiveDate, Option<f64>)]) -> String {
+/// Hauteurs (rouge, orange) d'une barre de `h` : proportionnelles, mais visibles dès le premier check.
+fn segments(down: i64, degraded: i64, total: i64, h: f64) -> (f64, f64) {
+    let part = |n: i64| if n <= 0 { 0.0 } else { (h * n as f64 / total as f64).max(3.0) };
+    let red = part(down).min(h);
+    let orange = part(degraded).min(h - red);
+    (red, orange)
+}
+
+/// Une barre par jour : verte, avec en haut une part rouge (panne) et orange (dégradé)
+/// proportionnelle. Chaque barre porte ses chiffres en data-* pour la sélection de période (app.js).
+pub fn uptime_bars(days: &[(NaiveDate, Option<crate::pages::DayStat>)]) -> String {
+    const H: f64 = 32.0;
     let n = days.len();
+    let today = Utc::now();
     let mut s = format!(
-        r#"<svg class="bars" viewBox="0 0 {} 32" preserveAspectRatio="none" role="img" aria-label="Daily uptime over the last {n} days">"#,
+        r#"<svg class="bars" viewBox="0 0 {} 32" preserveAspectRatio="none" role="img" aria-label="Daily uptime over the last {n} days" data-bars>"#,
         n * 6 - 2
     );
-    for (i, (day, p)) in days.iter().enumerate() {
-        let label = if p.is_some() {
-            fmt_pct(*p)
-        } else {
-            "no data".into()
+    for (i, (day, st)) in days.iter().enumerate() {
+        let x = i * 6;
+        let date = day.format("%Y-%m-%d");
+        let human = day.format("%b %-d, %Y");
+        let Some(st) = st else {
+            let _ = write!(s, r#"<g data-day="{date}"><rect class="b-none" x="{x}" y="0" width="4" height="32" rx="1"/><title>{human} · no data</title></g>"#);
+            continue;
         };
+        let down = st.total - st.up;
+        // Minutes couvertes : la journée entière, ou ce qui s'est écoulé aujourd'hui.
+        let minutes = if *day == today.date_naive() { (today - day.and_hms_opt(0, 0, 0).unwrap_or_default().and_utc()).num_minutes().max(1) } else { 1440 };
+        let est = |n: i64| (n as f64 / st.total as f64 * minutes as f64).round() as i64;
+        let (red, orange) = segments(down, st.degraded, st.total, H);
+        let mut label = format!("{human} · {}", fmt_pct(pct(st.up, st.total)));
+        if down > 0 {
+            let _ = write!(label, " · ~{} min down", est(down));
+        }
+        if st.degraded > 0 {
+            let _ = write!(label, " · ~{} min degraded", est(st.degraded));
+        }
         let _ = write!(
             s,
-            r#"<rect class="b-{}" x="{}" y="0" width="4" height="32" rx="1"><title>{} · {label}</title></rect>"#,
-            tone(*p),
-            i * 6,
-            day.format("%b %-d, %Y")
+            r#"<g data-day="{date}" data-up="{}" data-degraded="{}" data-total="{}" data-minutes="{minutes}"><rect class="b-up" x="{x}" y="0" width="4" height="32" rx="1"/>"#,
+            st.up, st.degraded, st.total
         );
+        if red > 0.0 {
+            let _ = write!(s, r#"<rect class="b-down" x="{x}" y="0" width="4" height="{red:.2}" rx="1"/>"#);
+        }
+        if orange > 0.0 {
+            let _ = write!(s, r#"<rect class="b-warn" x="{x}" y="{red:.2}" width="4" height="{orange:.2}" rx="1"/>"#);
+        }
+        let _ = write!(s, "<title>{label}</title></g>");
     }
     s.push_str("</svg>");
     s
@@ -237,5 +267,20 @@ mod tests {
         assert_eq!(nice_max(340), 500);
         assert_eq!(nice_max(1200), 2000);
         assert_eq!(nice_max(1000), 1000);
+    }
+}
+
+#[cfg(test)]
+mod bar_tests {
+    use super::segments;
+
+    #[test]
+    fn segments_are_proportional_and_visible() {
+        assert_eq!(segments(0, 0, 100, 32.0), (0.0, 0.0));
+        assert_eq!(segments(50, 25, 100, 32.0), (16.0, 8.0));
+        assert_eq!(segments(1, 1, 1440, 32.0), (3.0, 3.0), "a single bad check stays visible");
+        assert_eq!(segments(100, 0, 100, 32.0), (32.0, 0.0));
+        let (r, o) = segments(90, 10, 100, 32.0);
+        assert!(r + o <= 32.0);
     }
 }

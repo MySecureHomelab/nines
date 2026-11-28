@@ -284,38 +284,46 @@ struct DayBucket {
     app_id: u64,
     day: NaiveDate,
     up: i64,
+    degraded: i64,
     total: i64,
+}
+
+/// Un jour d'historique : `up` inclut les checks dégradés (disponibles).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DayStat {
+    pub up: i64,
+    pub degraded: i64,
+    pub total: i64,
 }
 
 /// Uptime par jour (UTC) sur les `days` derniers jours, par app.
 pub async fn daily_uptime(
     pool: &MySqlPool,
     days: i64,
-) -> Result<HashMap<u64, HashMap<NaiveDate, f64>>, sqlx::Error> {
+) -> Result<HashMap<u64, HashMap<NaiveDate, DayStat>>, sqlx::Error> {
     // Jours passés : agrégats ; aujourd'hui : table brute (à jour à la seconde).
     let rows: Vec<DayBucket> = sqlx::query_as(
-        "SELECT app_id, day, CAST(up AS SIGNED) AS up, CAST(total AS SIGNED) AS total
+        "SELECT app_id, day, CAST(up AS SIGNED) AS up, CAST(degraded AS SIGNED) AS degraded, CAST(total AS SIGNED) AS total
          FROM check_daily WHERE day >= UTC_DATE() - INTERVAL ? DAY AND day < UTC_DATE()
          UNION ALL
-         SELECT app_id, DATE(checked_at) AS day, CAST(SUM(status <> 'down') AS SIGNED) AS up, COUNT(*) AS total
+         SELECT app_id, DATE(checked_at) AS day, CAST(SUM(status <> 'down') AS SIGNED) AS up,
+                CAST(SUM(status = 'degraded') AS SIGNED) AS degraded, COUNT(*) AS total
          FROM checks WHERE checked_at >= UTC_DATE() GROUP BY app_id, DATE(checked_at)",
     )
     .bind(days - 1)
     .fetch_all(pool)
     .await?;
-    let mut map: HashMap<u64, HashMap<NaiveDate, f64>> = HashMap::new();
-    for r in rows {
-        if let Some(p) = svg::pct(r.up, r.total) {
-            map.entry(r.app_id).or_default().insert(r.day, p);
-        }
+    let mut map: HashMap<u64, HashMap<NaiveDate, DayStat>> = HashMap::new();
+    for r in rows.into_iter().filter(|r| r.total > 0) {
+        map.entry(r.app_id).or_default().insert(r.day, DayStat { up: r.up, degraded: r.degraded, total: r.total });
     }
     Ok(map)
 }
 
-pub fn day_series(
+pub fn day_series<T: Copy>(
     days: i64,
-    per_day: Option<&HashMap<NaiveDate, f64>>,
-) -> Vec<(NaiveDate, Option<f64>)> {
+    per_day: Option<&HashMap<NaiveDate, T>>,
+) -> Vec<(NaiveDate, Option<T>)> {
     let today = Utc::now().date_naive();
     (0..days)
         .rev()

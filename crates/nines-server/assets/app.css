@@ -298,7 +298,6 @@ canvas[data-dither], canvas[data-pillars] { position: absolute; inset: 0; width:
 .svc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .svc-head h3 { display: flex; align-items: center; gap: 9px; }
 .bars { display: block; width: 100%; height: 28px; }
-.bars rect:hover { opacity: .6; }
 .b-up { fill: var(--up); background: var(--up); }
 .b-warn { fill: var(--warn); background: var(--warn); }
 .b-down { fill: var(--down); background: var(--down); }
@@ -681,3 +680,14 @@ details.group:not([open]) > summary h2::after { content: "▸"; }
 .managed { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .chip-managed { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 4px; background: var(--chip); color: var(--muted); font: 500 12px/1 var(--mono); }
 .note { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r); background: var(--inset); color: var(--muted); }
+
+/* Barres d'uptime : sélection de période */
+svg[data-bars] { cursor: crosshair; touch-action: none; user-select: none; }
+svg[data-bars] g { transition: opacity .12s; }
+svg[data-bars].has-sel g:not(.sel) { opacity: .28; }
+svg[data-bars] g:hover rect { opacity: .75; }
+.bars-range { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; padding: 8px 10px 8px 12px; border: 1px solid var(--border); border-radius: var(--r); background: var(--inset); font-size: 13px; }
+.bars-range strong { font-weight: 550; }
+.bars-range .mono { color: var(--muted); font-size: 12.5px; }
+.bars-clear { margin-left: auto; width: 22px; height: 22px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer; }
+.bars-clear:hover { background: var(--hover); color: var(--text); }

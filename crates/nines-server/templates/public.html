@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ p.title }}{% endblock %}
-{% block head %}<meta http-equiv="refresh" content="60"><meta name="description" content="{{ p.tagline }}">{% include "_public_head.html" %}{% endblock %}
+{% block lang %}{{ c.lang }}{% endblock %}
+{% block head %}<noscript><meta http-equiv="refresh" content="60"></noscript><meta name="nines-refresh" content="60"><meta name="description" content="{{ p.tagline }}">{% include "_public_head.html" %}{% endblock %}
 {% block body_class %}public{% endblock %}
 {% block body %}
 <header class="hero">
@@ -88,9 +89,10 @@
     {% endif %}
   </section>
   <ul class="legend mono small faint" aria-label="Legend">
+    <li class="faint">{{ c.t("bars_hint") }}</li>
     <li><i class="sq b-up"></i>{{ c.t("no_downtime") }}</li>
-    <li><i class="sq b-warn"></i>{{ c.t("partial") }}</li>
-    <li><i class="sq b-down"></i>{{ c.t("outage") }}</li>
+    <li><i class="sq b-warn"></i>{{ c.t("degraded") }}</li>
+    <li><i class="sq b-down"></i>{{ c.t("down") }}</li>
     <li><i class="sq b-none"></i>{{ c.t("no_data") }}</li>
   </ul>
 </main>

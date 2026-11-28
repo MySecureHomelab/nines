@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block lang %}{{ c.lang }}{% endblock %}
 {% block title %}{{ c.t("incident_history") }} · {{ c.title }}{% endblock %}
 {% block head %}{% include "_public_head.html" %}{% endblock %}
 {% block body_class %}public plain{% endblock %}

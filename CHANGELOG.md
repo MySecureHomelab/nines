@@ -8,7 +8,15 @@ publishes it.
 
 ## [Unreleased]
 
+### Added
+- Status pages: click and drag across the uptime bars to see the uptime,
+  downtime and degraded time of a period. "Powered by nines" links to the
+  repository.
+
 ### Changed
+- Status pages: each daily bar is proportional, with only the share of down
+  (red) and degraded (orange) checks colored instead of the whole bar. Daily
+  rollups now store the degraded count (migration `0010`).
 - Failure tolerance: a failed check only marks the app down once it is the
   `alert_after`-th failure in a row. Earlier failures are recorded as
   `degraded` ("unconfirmed failure N/M"), so a single blip no longer shows

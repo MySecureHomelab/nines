@@ -13,6 +13,7 @@ pub fn tr(lang: &str, key: &str) -> &'static str {
             }
         };
     }
+    // Barres : clic-glisser pour une période (texte du panneau dans app.js).
     t! {
         "up" => "Operational", "Opérationnel";
         "down" => "Down", "Hors service";
@@ -75,6 +76,7 @@ pub fn tr(lang: &str, key: &str) -> &'static str {
         "critical" => "Critical", "Critique";
         "subscribe_feed" => "Incident feed", "Flux des incidents";
         "times_utc" => "Times in UTC", "Heures en UTC";
+        "bars_hint" => "Drag across the bars to see a period", "Glissez sur les barres pour voir une période";
     }
 }
 

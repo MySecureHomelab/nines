@@ -44,7 +44,7 @@ belong to one page only. Behind a reverse proxy, forward the original `Host`.
 | `accent` | `#rrggbb` | Accent colour, served as `/page-assets/<id>/theme.css`. |
 | logo | PNG, JPEG or WebP, 512 KB max | Detected from the file content; SVG is refused. Served from `/page-assets/<id>/logo`. |
 | `header_links`, `footer_links` | up to 8 lines each, `Label \| https://...`, labels 1 to 40 characters, http(s) URLs | Links in the header and footer. |
-| `hide_powered` | | Hide "Powered by nines". |
+| `hide_powered` | | Hide "Powered by nines" (a link to the project repository). |
 | `show_uptime` | default on | Show uptime figures. |
 | `show_latency` | default on | Show the average latency. |
 | `history_days` | `30`, `60` or `90` | Number of daily uptime bars per app. |
@@ -76,7 +76,14 @@ touch at least one app of that page.
   available apps.
 - Active and upcoming public maintenance windows.
 - Active incidents, and incidents resolved in the last 7 days.
-- Each group with its apps: status, 30-day uptime and daily bars.
+- Each group with its apps: status, 30-day uptime and daily bars. Each bar is
+  green with a red part (down) and an orange part (degraded) at the top,
+  proportional to their share of the day's checks; a single bad check stays
+  visible. Hover a bar for the day's uptime and estimated minutes down or
+  degraded. **Click and drag across the bars** to select a period (a click
+  selects one day): the panel under the bars shows its uptime, estimated
+  downtime and degraded time, and the number of days with issues. Escape or ×
+  clears it; the page does not auto-refresh while a period is selected.
 
 ## Atom feed
 
