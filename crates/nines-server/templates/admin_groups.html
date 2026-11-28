@@ -12,7 +12,7 @@
 </form>{% endif %}
 <section class="panel">
   {% if groups.is_empty() %}
-  <p class="empty">No groups. Groups organise apps on the status page.</p>
+  {% call ui::empty("folder", "No groups", "Groups organise apps on status pages.", "") %}{% endcall %}
   {% else %}
   <div class="table-wrap">
     <table class="table">

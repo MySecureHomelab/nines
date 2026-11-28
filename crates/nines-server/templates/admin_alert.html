@@ -48,13 +48,13 @@
     <div class="dots-wrap">{{ dots|safe }}</div>
     <div class="table-wrap">
       <table class="table">
-        <thead><tr><th>Result</th><th>HTTP</th><th>Detail</th><th>When</th></tr></thead>
+        <thead><tr><th>Result</th><th class="num">HTTP</th><th>Detail</th><th>When</th></tr></thead>
         <tbody>
           {% for c in checks %}
           <tr>
             <td>{% call ui::pill(c.status) %}{% endcall %}</td>
-            <td class="mono">{{ c.http_status }}</td>
-            <td class="cell-wide"><span class="mono muted small ellipsis">{{ c.error }}</span></td>
+            <td class="mono num">{{ c.http_status }}</td>
+            <td class="cell-wide"><span class="check-detail">{% if c.count > 1 %}<span class="count">×{{ c.count }}</span>{% endif %}<span class="mono muted small ellipsis" title="{{ c.error_full }}">{{ c.error }}</span></span></td>
             <td class="mono faint small"><time datetime="{{ c.at_iso }}" data-rel>{{ c.at_human }}</time></td>
           </tr>
           {% endfor %}
@@ -65,7 +65,7 @@
 </div>
 
 <section class="panel">
-  <header class="panel-head"><h2>Notifications</h2><span class="label">{{ deliveries.len() }} deliveries</span></header>
+  <header class="panel-head"><h2>Notifications</h2><span class="label">{{ deliveries.len() }} {% if deliveries.len() == 1 %}delivery{% else %}deliveries{% endif %}</span></header>
   {% include "_deliveries.html" %}
 </section>
 {% endblock %}

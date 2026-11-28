@@ -26,7 +26,7 @@
 <section class="panel">
   <header class="panel-head"><h2>Active</h2><span class="label">{{ active.len() }} open</span></header>
   {% if active.is_empty() %}
-  <div class="empty all-clear"><span class="dot dot-up"></span><p>No active alerts.</p></div>
+  {% call ui::empty("check", "No active alerts", "Everything monitored is up.", "ok") %}{% endcall %}
   {% else %}
   <div class="alert-list">
     {% for a in active %}
@@ -37,7 +37,7 @@
           <a href="/admin/alerts/{{ a.id }}"><strong>{{ a.app_name }}</strong></a>
           <span class="mono faint small">#{{ a.id }}</span>
         </div>
-        <p class="mono muted small ellipsis">{{ a.cause }}</p>
+        <p class="mono muted small ellipsis" title="{{ a.cause_full }}">{{ a.cause }}</p>
         <div class="alert-meta mono small faint">
           <span>Down for <strong class="tone-down">{{ a.duration }}</strong></span>
           <span>since <time datetime="{{ a.started_iso }}" data-rel>{{ a.started_human }}</time></span>
@@ -65,17 +65,17 @@
 <section class="panel">
   <header class="panel-head"><h2>History</h2><span class="label">Last 50 resolved</span></header>
   {% if history.is_empty() %}
-  <p class="empty">No resolved alerts yet.</p>
+  {% call ui::empty("bell", "No resolved alerts yet", "Past alerts and their duration appear here.", "") %}{% endcall %}
   {% else %}
   <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>App</th><th>Cause</th><th>Duration</th><th class="hide-sm">Notified</th><th>Started</th></tr></thead>
+      <thead><tr><th>App</th><th>Cause</th><th class="num">Duration</th><th class="hide-sm">Notified</th><th>Started</th></tr></thead>
       <tbody>
         {% for h in history %}
         <tr>
           <td><a class="row-link" href="/admin/alerts/{{ h.id }}"><strong>{{ h.app_name }}</strong><span class="mono faint small">#{{ h.id }}</span></a></td>
-          <td class="cell-wide"><span class="mono muted small ellipsis">{{ h.cause }}</span></td>
-          <td class="mono">{{ h.duration }}</td>
+          <td class="cell-wide"><span class="mono muted small ellipsis" title="{{ h.cause_full }}">{{ h.cause }}</span></td>
+          <td class="mono num">{{ h.duration }}</td>
           <td class="hide-sm mono">{{ h.notified }}{% if h.failed > 0 %} <span class="tone-down">· {{ h.failed }} failed</span>{% endif %}</td>
           <td class="mono faint small"><time datetime="{{ h.started_iso }}" data-rel>{{ h.started_human }}</time></td>
         </tr>

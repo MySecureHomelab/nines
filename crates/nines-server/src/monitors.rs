@@ -822,6 +822,38 @@ pub fn pushed(status_down: bool, msg: Option<String>, latency: Option<u32>) -> O
     }
 }
 
+/// Cause courte et lisible d'une erreur de check ; le texte complet reste en infobulle.
+/// Garde un éventuel préfixe "unconfirmed failure N/M: ".
+pub fn readable_error(raw: &str) -> String {
+    let (prefix, rest) = match raw.split_once(": ") {
+        Some((p, r)) if p.starts_with("unconfirmed failure") => (format!("{p}: "), r),
+        _ => (String::new(), raw),
+    };
+    let l = rest.to_lowercase();
+    let short = if l.contains("connection refused") {
+        "Connection refused"
+    } else if l.contains("timed out") || l.contains("timeout") || l.contains("deadline has elapsed") {
+        "Timed out"
+    } else if l.contains("dns error") || l.contains("failed to lookup") || l.contains("cannot resolve") || l.contains("name or service not known") || l.contains("nodename nor servname") {
+        "DNS lookup failed"
+    } else if l.contains("certificate") && (l.contains("expired") || l.contains("invalid") || l.contains("unknownissuer") || l.contains("not valid")) {
+        "Invalid TLS certificate"
+    } else if l.contains("handshake") {
+        "TLS handshake failed"
+    } else if l.contains("connection reset") {
+        "Connection reset"
+    } else if l.contains("no route to host") {
+        "No route to host"
+    } else if l.contains("network is unreachable") {
+        "Network unreachable"
+    } else if l.starts_with("error sending request") {
+        "Request failed"
+    } else {
+        return raw.to_owned();
+    };
+    format!("{prefix}{short}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -868,6 +900,14 @@ mod tests {
         assert!(validate("tcp", "db", Config::default(), None).is_err());
         assert_eq!(validate("tls", "example.com", Config::default(), None).unwrap().0, "example.com:443");
         assert!(validate("dns", "example.com", Config { record_type: Some("BOGUS".into()), ..Default::default() }, None).is_err());
+    }
+
+    #[test]
+    fn readable_errors() {
+        assert_eq!(readable_error("error sending request for url (https://a.b/): client error (Connect): tcp connect error: Connection refused (os error 111)"), "Connection refused");
+        assert_eq!(readable_error("unconfirmed failure 1/3: connection timed out"), "unconfirmed failure 1/3: Timed out");
+        assert_eq!(readable_error("error sending request for url (https://x/): dns error: failed to lookup address information"), "DNS lookup failed");
+        assert_eq!(readable_error("keyword “ok” not found"), "keyword “ok” not found", "own messages stay as they are");
     }
 
     #[test]

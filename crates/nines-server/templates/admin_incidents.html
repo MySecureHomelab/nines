@@ -19,7 +19,7 @@
 <section class="panel">
   <header class="panel-head"><h2>In progress</h2><span class="label">{{ open.len() }} open</span></header>
   {% if open.is_empty() %}
-  <div class="empty all-clear"><span class="dot dot-up"></span><p>No open incidents.</p></div>
+  {% call ui::empty("check", "No open incidents", "Declare one when users are affected.", "ok") %}{% endcall %}
   {% else %}
   <div class="inc-list">
     {% for c in open %}
@@ -36,18 +36,18 @@
 <section class="panel">
   <header class="panel-head"><h2>Resolved</h2><span class="label">Last 50</span></header>
   {% if resolved.is_empty() %}
-  <p class="empty">No resolved incident yet.</p>
+  {% call ui::empty("zap", "No resolved incident yet", "Resolved incidents and their timeline appear here.", "") %}{% endcall %}
   {% else %}
   <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>Incident</th><th>Severity</th><th class="hide-sm">Apps</th><th>Duration</th><th>Started</th></tr></thead>
+      <thead><tr><th>Incident</th><th>Severity</th><th class="hide-sm">Apps</th><th class="num">Duration</th><th>Started</th></tr></thead>
       <tbody>
         {% for c in resolved %}
         <tr>
           <td><a class="row-link" href="/admin/incidents/{{ c.id }}"><strong>{{ c.title }}</strong><span class="mono faint small">#{{ c.id }} · {% if c.source == "auto" %}auto{% else %}manual{% endif %}{% if !c.public %} · private{% endif %}</span></a></td>
           <td>{% call ui::sev(c.severity) %}{% endcall %}</td>
           <td class="hide-sm"><span class="muted small ellipsis">{% for a in c.apps %}{{ a }}{% if !loop.last %}, {% endif %}{% endfor %}</span></td>
-          <td class="mono">{{ c.duration }}</td>
+          <td class="mono num">{{ c.duration }}</td>
           <td class="mono faint small"><time datetime="{{ c.started_iso }}" data-rel>{{ c.started_human }}</time></td>
         </tr>
         {% endfor %}

@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="{{ c.lang }}">
+<html lang="{{ c.lang }}"{% if !theme.is_empty() %} class="{{ theme }}"{% endif %}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="{% if theme == "theme-light" %}light{% else if theme == "theme-dark" %}dark{% else %}light dark{% endif %}">
 <title>{{ c.title }}</title>
 <link rel="stylesheet" href="/assets/app.css">
 <link rel="stylesheet" href="/page-assets/{{ c.id }}/theme.css">
@@ -11,7 +11,7 @@
 </head>
 <body class="embed">
 <a class="embed-card" href="{{ link }}" target="_blank" rel="noopener">
-  <span class="banner banner-{{ banner }}"><i class="pulse"></i>{% if banner == "up" %}{{ c.t("banner_up") }}{% else if banner == "warn" %}{{ c.t("banner_warn") }}{% else if banner == "down" %}{{ c.t("banner_down") }}{% else %}{{ c.t("banner_none") }}{% endif %}</span>
+  <span class="banner banner-{{ banner }}"><i class="pulse"></i>{% if banner == "up" %}{{ c.t("banner_up") }}{% else if banner == "warn" %}{{ c.t("banner_warn") }}{% else if banner == "degraded" %}{{ c.t("banner_degraded") }}{% else if banner == "down" %}{{ c.t("banner_down") }}{% else %}{{ c.t("banner_none") }}{% endif %}</span>
   <ul class="embed-list">
     {% for a in apps %}<li><i class="dot dot-{{ a.1 }}"></i><span class="ellipsis">{{ a.0 }}</span><span class="faint small">{{ c.t(a.1) }}</span></li>{% endfor %}
   </ul>

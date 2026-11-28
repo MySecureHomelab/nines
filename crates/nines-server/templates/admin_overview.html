@@ -4,7 +4,7 @@
 {% block head %}<meta http-equiv="refresh" content="30">{% endblock %}
 {% block content %}
 <header class="page-head">
-  <div><span class="label">Dashboard</span><h1>Overview</h1></div>
+  <div><span class="label">Monitoring</span><h1>Overview</h1></div>
   {% if shell.can_edit %}<a class="btn btn-primary" href="/admin/apps/new">{% call ui::icon("plus") %}{% endcall %}New app</a>{% endif %}
 </header>
 <section class="stats">
@@ -19,14 +19,14 @@
 <section class="panel">
   <header class="panel-head"><h2>Recent failures</h2><span class="label">Last 8</span></header>
   {% if failures.is_empty() %}
-  <p class="empty">No failed checks.</p>
+  {% call ui::empty("check", "No failed checks", "Every check of the last runs passed.", "ok") %}{% endcall %}
   {% else %}
   <ul class="log">
     {% for f in failures %}
     <li>
       <i class="dot dot-down"></i>
       <a href="/admin/apps/{{ f.app_id }}">{{ f.app }}</a>
-      <span class="mono muted small ellipsis">{{ f.error }}</span>
+      <span class="check-detail">{% if f.count > 1 %}<span class="count">×{{ f.count }}</span>{% endif %}<span class="mono muted small ellipsis" title="{{ f.error_full }}">{{ f.error }}</span></span>
       <time class="mono faint small" datetime="{{ f.at_iso }}" data-rel>{{ f.at_human }}</time>
     </li>
     {% endfor %}

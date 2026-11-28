@@ -14,17 +14,17 @@
 <section class="panel">
   <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>App</th><th>Uptime</th><th>SLA</th><th class="hide-sm">Downtime</th><th class="hide-sm">Alerts</th><th class="hide-sm">Incidents</th><th class="hide-sm">Checks</th></tr></thead>
+      <thead><tr><th>App</th><th class="num">Uptime</th><th>SLA</th><th class="hide-sm num">Downtime</th><th class="hide-sm num">Alerts</th><th class="hide-sm num">Incidents</th><th class="hide-sm num">Checks</th></tr></thead>
       <tbody>
         {% for r in rows %}
         <tr>
           <td><a class="row-link" href="/admin/apps/{{ r.app_id }}"><strong>{{ r.app }}</strong><span class="faint small">{{ r.group }}</span></a></td>
-          <td class="mono">{{ r.uptime_label() }}</td>
+          <td class="mono num">{{ r.uptime_label() }}</td>
           <td>{% match r.met %}{% when Some(true) %}<span class="pill pill-up"><i></i>Met</span>{% when Some(false) %}<span class="pill pill-down"><i></i>Missed</span>{% when None %}<span class="faint small">no data</span>{% endmatch %}</td>
-          <td class="hide-sm mono">{{ r.downtime_minutes }} min</td>
-          <td class="hide-sm mono">{{ r.alerts }}</td>
-          <td class="hide-sm mono">{{ r.incidents }}</td>
-          <td class="hide-sm mono faint">{{ r.checks }}</td>
+          <td class="hide-sm mono num">{{ r.downtime_minutes }} min</td>
+          <td class="hide-sm mono num">{{ r.alerts }}</td>
+          <td class="hide-sm mono num">{{ r.incidents }}</td>
+          <td class="hide-sm mono num faint">{{ r.checks }}</td>
         </tr>
         {% endfor %}
       </tbody>

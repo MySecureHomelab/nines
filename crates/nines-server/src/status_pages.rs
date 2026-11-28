@@ -374,18 +374,7 @@ async fn render_status(pool: &MySqlPool, p: StatusPage, base: String) -> PageRes
         .collect();
     let uptime = svg::pct(up, total);
     let statuses: Vec<String> = apps.iter().map(|a| public_status(a, &in_mt)).collect();
-    let banner = match pages::group_status(
-        statuses
-            .iter()
-            .map(String::as_str)
-            .filter(|s| *s != "maintenance"),
-    ) {
-        "warn" => "warn",
-        "down" => "down",
-        _ if statuses.iter().any(|s| s == "maintenance") => "maintenance",
-        "up" => "up",
-        _ => "none",
-    };
+    let banner = banner_for(&statuses);
     let active = cards(pool, page_incidents(pool, &p, "open", None, 20).await?).await?;
     let recent_list: Vec<_> = page_incidents(pool, &p, "resolved", None, 20)
         .await?
@@ -625,15 +614,11 @@ async fn summary_json(
         .collect();
     let month = pages::window_stats(pool, 24 * 30).await?;
     let statuses: Vec<String> = apps.iter().map(|a| public_status(a, &in_mt)).collect();
-    let overall = match pages::group_status(
-        statuses
-            .iter()
-            .map(String::as_str)
-            .filter(|s| *s != "maintenance"),
-    ) {
+    let overall = match banner_for(&statuses) {
         "warn" => "partial_outage",
         "down" => "major_outage",
-        _ if statuses.iter().any(|s| s == "maintenance") => "maintenance",
+        "degraded" => "degraded_performance",
+        "maintenance" => "maintenance",
         "up" => "operational",
         _ => "unknown",
     };
@@ -681,9 +666,29 @@ pub async fn public_json(
 #[template(path = "embed.html")]
 struct EmbedPage {
     c: Chrome,
+    theme: &'static str,
     banner: &'static str,
     apps: Vec<(String, String)>,
     link: String,
+}
+
+/// Bandeau global : panne partielle, panne majeure, performances dégradées (aucune panne),
+/// maintenance (rien d'autre à signaler), opérationnel.
+pub fn banner_for(statuses: &[String]) -> &'static str {
+    let live = || statuses.iter().map(String::as_str).filter(|s| *s != "maintenance");
+    match pages::group_status(live()) {
+        "down" => "down",
+        "warn" if live().any(|s| s == "down") => "warn",
+        "warn" => "degraded",
+        _ if statuses.iter().any(|s| s == "maintenance") => "maintenance",
+        "up" => "up",
+        _ => "none",
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct EmbedQuery {
+    theme: Option<String>,
 }
 
 async fn render_embed(
@@ -698,19 +703,16 @@ async fn render_embed(
         .into_iter()
         .collect();
     let statuses: Vec<String> = apps.iter().map(|a| public_status(a, &in_mt)).collect();
-    let banner = match pages::group_status(
-        statuses
-            .iter()
-            .map(String::as_str)
-            .filter(|s| *s != "maintenance"),
-    ) {
-        "warn" => "warn",
-        "down" => "down",
-        "up" => "up",
-        _ => "none",
-    };
+    let banner = banner_for(&statuses);
     let link = format!("{}{}/", origin(req), base);
+    let q = web::Query::<EmbedQuery>::from_query(req.query_string()).map(web::Query::into_inner).unwrap_or_default();
+    let theme = match q.theme.as_deref() {
+        Some("light") => "theme-light",
+        Some("dark") => "theme-dark",
+        _ => "",
+    };
     let mut res = render(EmbedPage {
+        theme,
         banner,
         apps: apps
             .into_iter()
@@ -1525,6 +1527,24 @@ pub async fn admin_logo_delete(
         .execute(pool.get_ref())
         .await?;
     Ok(redirect(&format!("/admin/status-pages/{id}?saved=1")))
+}
+
+#[cfg(test)]
+mod banner_tests {
+    use super::banner_for;
+
+    #[test]
+    fn banners() {
+        let v = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(banner_for(&v(&["up", "up"])), "up");
+        assert_eq!(banner_for(&v(&["up", "degraded"])), "degraded");
+        assert_eq!(banner_for(&v(&["up", "down"])), "warn");
+        assert_eq!(banner_for(&v(&["degraded", "down"])), "warn");
+        assert_eq!(banner_for(&v(&["down"])), "down");
+        assert_eq!(banner_for(&v(&["up", "maintenance"])), "maintenance");
+        assert_eq!(banner_for(&v(&["down", "maintenance"])), "down");
+        assert_eq!(banner_for(&v(&[])), "none");
+    }
 }
 
 #[cfg(test)]

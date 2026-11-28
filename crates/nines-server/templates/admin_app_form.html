@@ -64,11 +64,7 @@
     </div>
   </div>
 
-  <label class="field" data-for-type="http tls"><span>Certificate warning (days)</span><span class="input"><input type="number" name="cert_warn_days" value="{{ f.cert_warn_days }}" min="1" max="365" placeholder="14"></span>
-    <small class="faint">Degraded when the certificate expires sooner, down once expired. HTTPS checks track it automatically.</small></label>
 
-  <label class="field" data-for-type="ping"><span>Pings per check</span><span class="input"><input type="number" name="count" value="{{ f.count }}" min="1" max="10" placeholder="3"></span>
-    <small class="faint">Any loss is degraded, no reply at all is down.</small></label>
 
   <div class="sub" data-for-type="dns">
     <div class="grid-2">
@@ -91,10 +87,18 @@
     <label class="field" data-for-type="http tls tcp ping dns"><span>Timeout (s)</span><span class="input"><input type="number" name="timeout_seconds" value="{{ f.timeout_seconds }}" min="1" max="60" required></span></label>
     <label class="field" data-for-type="http tls tcp ping dns"><span>Retries</span><span class="input"><input type="number" name="retries" value="{{ f.retries }}" min="0" max="5"><span class="faint small">1 s apart</span></span></label>
   </div>
-  <label class="field" data-for-type="http tls tcp ping dns"><span>Degraded above (ms) <em class="faint">optional</em></span><span class="input"><input type="number" name="degraded_ms" value="{{ f.degraded_ms }}" min="0" max="60000" placeholder="Off"></span>
-    <small class="faint">Slower answers count as degraded: still available, no alert, visible on status pages.</small></label>
-  <label class="field"><span>Alert after</span><span class="input"><input type="number" name="alert_after" value="{{ f.alert_after }}" min="1" max="20" required><span class="faint small">consecutive failures</span></span>
-    <small class="faint">Failure tolerance: the app is down, and notified, only after this many failed checks in a row. Earlier failures show as degraded, without downtime.</small></label>
+  <div class="grid-3">
+    <label class="field" data-for-type="http tls tcp ping dns"><span>Degraded above (ms) <em class="faint">optional</em></span><span class="input"><input type="number" name="degraded_ms" value="{{ f.degraded_ms }}" min="0" max="60000" placeholder="Off"></span></label>
+    <label class="field"><span>Alert after</span><span class="input"><input type="number" name="alert_after" value="{{ f.alert_after }}" min="1" max="20" required><span class="faint small">failures</span></span></label>
+    <label class="field" data-for-type="http tls"><span>Certificate warning</span><span class="input"><input type="number" name="cert_warn_days" value="{{ f.cert_warn_days }}" min="1" max="365" placeholder="14"><span class="faint small">days</span></span></label>
+    <label class="field" data-for-type="ping"><span>Pings per check</span><span class="input"><input type="number" name="count" value="{{ f.count }}" min="1" max="10" placeholder="3"></span></label>
+  </div>
+  <ul class="hints faint small">
+    <li data-for-type="http tls tcp ping dns">Slower answers count as degraded: still available, no alert, visible on status pages.</li>
+    <li>Failure tolerance: the app is down, and notified, only after this many failed checks in a row. Earlier failures show as degraded, without downtime.</li>
+    <li data-for-type="http tls">Degraded when the certificate expires sooner, down once expired. HTTPS checks track it automatically.</li>
+    <li data-for-type="ping">Any packet loss is degraded, no reply at all is down.</li>
+  </ul>
   <label class="field"><span>Auto-declare incident</span><span class="input"><select name="auto_incident">
       {% for (v, l) in [("off", "Off · alerts only"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("critical", "Critical")] %}<option value="{{ v }}"{% if f.auto_incident == *v %} selected{% endif %}>{{ l }}</option>{% endfor %}
     </select></span>

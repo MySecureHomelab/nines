@@ -136,21 +136,28 @@
   document.querySelectorAll("canvas[data-pillars]").forEach((c) => animate(c, 3, pillars, false));
 
   // Dates relatives ("il y a 12 s"), le texte absolu reste en title.
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" });
+  // Dates relatives compactes ("now", "5m ago", "4h ago", "3d ago"), puis date courte au-delà
+  // d'une semaine ; la date exacte reste au survol. Même règle partout.
+  const pageLang = document.documentElement.lang || undefined;
+  const rtf = new Intl.RelativeTimeFormat(pageLang, { numeric: "auto", style: "narrow" });
+  const exact = new Intl.DateTimeFormat(pageLang, { dateStyle: "medium", timeStyle: "short" });
+  const shortDay = new Intl.DateTimeFormat(pageLang, { month: "short", day: "numeric" });
+  const shortDayYear = new Intl.DateTimeFormat(pageLang, { year: "numeric", month: "short", day: "numeric" });
   const relTimes = document.querySelectorAll("time[data-rel]");
   function updateTimes() {
     const now = Date.now();
     relTimes.forEach((el) => {
       const t = Date.parse(el.dateTime);
       if (Number.isNaN(t)) return;
-      if (!el.title) el.title = el.textContent;
+      el.title = exact.format(t);
       const s = Math.round((t - now) / 1000);
       const abs = Math.abs(s);
       el.textContent =
-        abs < 60 ? rtf.format(s, "second") :
+        abs < 45 ? rtf.format(0, "second") :
         abs < 3600 ? rtf.format(Math.round(s / 60), "minute") :
         abs < 86400 ? rtf.format(Math.round(s / 3600), "hour") :
-        rtf.format(Math.round(s / 86400), "day");
+        abs < 7 * 86400 ? rtf.format(Math.round(s / 86400), "day") :
+        (new Date(t).getFullYear() === new Date(now).getFullYear() ? shortDay : shortDayYear).format(t);
     });
   }
   if (relTimes.length) { updateTimes(); setInterval(updateTimes, 10000); }
@@ -245,9 +252,21 @@
     panel.hidden = true;
     panel.setAttribute("role", "status");
     (svg.nextElementSibling && svg.nextElementSibling.classList.contains("svc-axis") ? svg.nextElementSibling : svg).after(panel);
+    // Petits écrans : seulement les 30 derniers jours (le viewBox est recadré, l'axe suit).
+    const full = svg.getAttribute("viewBox");
+    let first = 0;
+    const fit = () => {
+      first = window.innerWidth < 600 ? Math.max(0, bars.length - 30) : 0;
+      svg.setAttribute("viewBox", first ? `${first * 6} 0 ${(bars.length - first) * 6 - 2} 32` : full);
+      const label = svg.parentElement.querySelector("[data-axis-days]");
+      if (label) label.textContent = bars.length - first;
+    };
+    fit();
+    window.addEventListener("resize", fit);
     const at = (e) => {
       const r = svg.getBoundingClientRect();
-      return Math.min(bars.length - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * bars.length)));
+      const n = bars.length - first;
+      return first + Math.min(n - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * n)));
     };
     let start = null;
     const paint = (a, b) => {

@@ -8,8 +8,8 @@
   {% if shell.can_edit %}<a class="btn btn-primary" href="/admin/apps/new">{% call ui::icon("plus") %}{% endcall %}New app</a>{% endif %}
 </header>
 <nav class="chips" aria-label="Filter by group">
-  <a href="/admin/apps"{% if all_active %} aria-current="page"{% endif %}>All</a>
-  {% for c in chips %}<a href="/admin/apps?group={{ c.id }}"{% if c.active %} aria-current="page"{% endif %}>{{ c.name }}</a>{% endfor %}
+  <a href="/admin/apps"{% if all_active %} aria-current="page"{% endif %}>All<span class="chip-n">{{ total }}</span></a>
+  {% for c in chips %}<a href="/admin/apps?group={{ c.id }}"{% if c.active %} aria-current="page"{% endif %}>{{ c.name }}<span class="chip-n">{{ c.count }}</span></a>{% endfor %}
 </nav>
 <section class="panel">{% include "_apps_table.html" %}</section>
 {% endblock %}

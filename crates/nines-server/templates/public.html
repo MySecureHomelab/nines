@@ -12,7 +12,7 @@
     <div class="wrap">
       <div class="hero-grid{% if !p.show_uptime %} no-gauge{% endif %}">
         <div class="hero-copy">
-          <span class="banner banner-{{ banner }}"><i class="pulse"></i>{% if banner == "up" %}{{ c.t("banner_up") }}{% else if banner == "warn" %}{{ c.t("banner_warn") }}{% else if banner == "down" %}{{ c.t("banner_down") }}{% else if banner == "maintenance" %}{{ c.t("banner_maintenance") }}{% else %}{{ c.t("banner_none") }}{% endif %}</span>
+          <span class="banner banner-{{ banner }}"><i class="pulse"></i>{% if banner == "up" %}{{ c.t("banner_up") }}{% else if banner == "warn" %}{{ c.t("banner_warn") }}{% else if banner == "degraded" %}{{ c.t("banner_degraded") }}{% else if banner == "down" %}{{ c.t("banner_down") }}{% else if banner == "maintenance" %}{{ c.t("banner_maintenance") }}{% else %}{{ c.t("banner_none") }}{% endif %}</span>
           <h1>{% if p.tagline.is_empty() %}{{ p.title }}{% else %}{{ p.tagline }}{% endif %}</h1>
           <dl class="hero-stats">
             <div><dt class="label">{{ c.t("services_up") }}</dt><dd>{{ apps_up }}<small>/{{ apps_total }}</small></dd></div>
@@ -74,7 +74,7 @@
       </div>
       {% if !a.description.is_empty() %}<p class="muted small svc-desc">{{ a.description }}</p>{% endif %}
       {{ a.bars|safe }}
-      <div class="svc-axis mono faint small"><span>{{ p.history_days }} {{ c.t("days_ago") }}</span><span>{{ c.t("today") }}</span></div>
+      <div class="svc-axis mono faint small"><span><span data-axis-days>{{ p.history_days }}</span> {{ c.t("days_ago") }}</span><span>{{ c.t("today") }}</span></div>
     </article>
     {% endfor %}
   </details>

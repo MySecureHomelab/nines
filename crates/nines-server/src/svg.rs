@@ -143,104 +143,95 @@ pub fn gauge(p: Option<f64>) -> String {
     s
 }
 
+/// Haut d'échelle lisible juste au-dessus du max : 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8 × 10ⁿ.
 fn nice_max(v: u32) -> u32 {
     let v = v.max(10);
     let mag = 10u32.pow(v.ilog10());
-    [1, 2, 5, 10]
+    [10, 15, 20, 25, 30, 40, 50, 60, 80, 100]
         .iter()
-        .map(|m| m * mag)
+        .map(|m| m * mag / 10)
         .find(|m| *m >= v)
         .unwrap_or(10 * mag)
 }
 
-/// Latence sur une fenêtre de temps : courbe + aire, échecs en bas, axes discrets.
+fn ms_label(v: u32) -> String {
+    if v >= 1000 && v.is_multiple_of(100) {
+        format!("{} s", f64::from(v) / 1000.0)
+    } else {
+        format!("{v} ms")
+    }
+}
+
+/// Latence sur une fenêtre de temps. Le tracé est un SVG étiré sur la largeur ; les axes sont du
+/// HTML (un texte dans un SVG étiré serait déformé), placés par des classes (CSP sans style inline).
 pub fn latency_chart(
     points: &[(DateTime<Utc>, Option<u32>, bool)],
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> String {
     const W: f64 = 800.0;
-    const PLOT_H: f64 = 150.0;
-    const H: f64 = 182.0;
+    const H: f64 = 160.0;
     let span = (to - from).num_milliseconds().max(1) as f64;
     let max = nice_max(points.iter().filter_map(|p| p.1).max().unwrap_or(0));
     let x = |t: DateTime<Utc>| ((t - from).num_milliseconds() as f64 / span * W).clamp(0.0, W);
-    let y = |l: u32| 4.0 + (1.0 - l as f64 / max as f64) * (PLOT_H - 4.0);
+    // Un pixel de marge en haut et en bas : le trait n'est jamais rogné.
+    let y = |l: u32| 1.0 + (1.0 - f64::from(l) / f64::from(max)) * (H - 2.0);
 
-    let mut s = format!(
-        r#"<svg class="chart" viewBox="0 0 {W} {H}" preserveAspectRatio="none" role="img" aria-label="Response time">"#
-    );
-    for frac in [0.0, 0.5, 1.0] {
-        let gy = 4.0 + frac * (PLOT_H - 4.0);
-        let _ = write!(
-            s,
-            r#"<line class="grid" x1="0" y1="{gy:.1}" x2="{W}" y2="{gy:.1}"/><text class="axis" x="2" y="{:.1}">{} ms</text>"#,
-            gy - 4.0,
-            ((1.0 - frac) * max as f64).round()
-        );
+    let mut s = String::from(r#"<figure class="chart" role="img" aria-label="Response time"><div class="chart-y">"#);
+    for v in [max, max / 2, 0] {
+        let _ = write!(s, "<span>{}</span>", ms_label(v));
     }
-
+    let _ = write!(s, r#"</div><svg class="chart-plot" viewBox="0 0 {W} {H}" preserveAspectRatio="none" aria-hidden="true">"#);
+    for gy in [0.5, H / 2.0, H - 0.5] {
+        let _ = write!(s, r#"<line class="grid" x1="0" y1="{gy:.1}" x2="{W}" y2="{gy:.1}"/>"#);
+    }
     // Segments continus (un check en erreur sans latence coupe la courbe).
     let mut segments: Vec<Vec<(f64, f64)>> = vec![Vec::new()];
+    let mut fails = String::new();
     for (t, lat, up) in points {
         match lat {
             Some(l) => segments.last_mut().unwrap().push((x(*t), y(*l))),
             None => segments.push(Vec::new()),
         }
         if !up {
-            let _ = write!(
-                s,
-                r#"<rect class="fail" x="{:.1}" y="{}" width="2" height="6"/>"#,
-                x(*t) - 1.0,
-                PLOT_H + 4.0
-            );
+            let _ = write!(fails, r#"<rect class="fail" x="{:.1}" y="0" width="2" height="6"/>"#, x(*t) - 1.0);
         }
     }
     for seg in segments.iter().filter(|s| !s.is_empty()) {
         let pts: Vec<String> = seg.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
         let _ = write!(
             s,
-            r#"<path class="area" d="M{:.1},{PLOT_H} L{} L{:.1},{PLOT_H} Z"/><path class="line" d="M{}"/>"#,
+            r#"<path class="area" d="M{:.1},{H} L{} L{:.1},{H} Z"/><path class="line" d="M{}"/>"#,
             seg[0].0,
             pts.join(" L"),
             seg[seg.len() - 1].0,
             pts.join(" L")
         );
     }
-
+    let _ = write!(s, r#"</svg><svg class="chart-fails" viewBox="0 0 {W} 6" preserveAspectRatio="none" aria-hidden="true">{fails}</svg><div class="chart-x">"#);
     for i in 0..=4 {
         let t = from + (to - from) * i / 4;
-        let anchor = match i {
-            0 => "start",
-            4 => "end",
-            _ => "middle",
-        };
-        let _ = write!(
-            s,
-            r#"<text class="axis" x="{:.1}" y="{}" text-anchor="{anchor}">{}</text>"#,
-            W * i as f64 / 4.0,
-            H - 2.0,
-            t.format("%H:%M")
-        );
+        let _ = write!(s, "<span>{}</span>", t.format("%H:%M"));
     }
-    s.push_str("</svg>");
+    s.push_str("</div></figure>");
     s
 }
 
-/// Un point par check, du plus ancien au plus récent.
-pub fn dots(ups: &[bool]) -> String {
+/// Une barre fine par check, du plus ancien au plus récent, sur toute la largeur.
+pub fn dots(statuses: &[&str]) -> String {
+    let n = statuses.len().max(1);
     let mut s = format!(
-        r#"<svg class="dots" viewBox="0 0 {} 8" role="img" aria-label="Last {} checks">"#,
-        (ups.len() * 8).max(8),
-        ups.len()
+        r#"<svg class="dots" viewBox="0 0 {} 16" preserveAspectRatio="none" role="img" aria-label="Last {} checks">"#,
+        n * 4,
+        statuses.len()
     );
-    for (i, up) in ups.iter().enumerate() {
-        let _ = write!(
-            s,
-            r#"<circle class="{}" cx="{}" cy="4" r="3"/>"#,
-            if *up { "d-up" } else { "d-down" },
-            i * 8 + 4
-        );
+    for (i, st) in statuses.iter().enumerate() {
+        let class = match *st {
+            "down" => "d-down",
+            "degraded" => "d-warn",
+            _ => "d-up",
+        };
+        let _ = write!(s, r#"<rect class="{class}" x="{}" y="0" width="3" height="16"/>"#, i * 4);
     }
     s.push_str("</svg>");
     s
@@ -264,9 +255,12 @@ mod tests {
     #[test]
     fn nice_max_rounds_to_readable_axis() {
         assert_eq!(nice_max(0), 10);
-        assert_eq!(nice_max(340), 500);
-        assert_eq!(nice_max(1200), 2000);
+        assert_eq!(nice_max(340), 400);
+        assert_eq!(nice_max(1200), 1500);
         assert_eq!(nice_max(1000), 1000);
+        assert_eq!(nice_max(81), 100);
+        assert_eq!(ms_label(1500), "1.5 s");
+        assert_eq!(ms_label(750), "750 ms");
     }
 }
 

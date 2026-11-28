@@ -2282,7 +2282,7 @@ components:
             url: { type: string }
         status:
           type: string
-          enum: [operational, partial_outage, major_outage, maintenance, unknown]
+          enum: [operational, degraded_performance, partial_outage, major_outage, maintenance, unknown]
         apps:
           type: array
           items:

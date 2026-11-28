@@ -114,8 +114,8 @@ seconds:
 }
 ```
 
-`status` is `operational`, `partial_outage`, `major_outage`, `maintenance` or
-`unknown`; app `status` is `unknown`, `up`, `degraded`, `down` or `maintenance`.
+`status` is `operational`, `degraded_performance`, `partial_outage`,
+`major_outage`, `maintenance` or `unknown`; app `status` is `unknown`, `up`, `degraded`, `down` or `maintenance`.
 
 ## Embed
 
@@ -124,9 +124,13 @@ its status, linking to the full page. It is the only page allowed in a frame on
 other sites (`frame-ancestors *`).
 
 ```html
-<iframe src="https://status.example.com/embed" width="320" height="240"
+<iframe src="https://status.example.com/embed?theme=light" width="320" height="240"
         style="border:0" title="Service status"></iframe>
 ```
+
+`?theme=light` or `?theme=dark` forces the theme to match the host site; without
+it the embed follows the visitor's system theme. The banner shows maintenance
+like the full page.
 
 ## Badges
 

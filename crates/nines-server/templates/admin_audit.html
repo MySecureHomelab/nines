@@ -11,7 +11,7 @@
 <section class="panel">
   <header class="panel-head"><h2>Every change, sign-in and failed attempt</h2><span class="label">Kept 365 days</span></header>
   {% if rows.is_empty() %}
-  <p class="empty">Nothing recorded yet.</p>
+  {% call ui::empty("list", "Nothing recorded yet", "Every change, sign-in and failed attempt is logged here.", "") %}{% endcall %}
   {% else %}
   <div class="table-wrap">
     <table class="table">
@@ -23,7 +23,7 @@
           <td class="small"><a class="link" href="/admin/audit?actor={{ r.actor }}">{{ r.actor }}</a></td>
           <td>{{ r.action }}</td>
           <td class="hide-sm cell-wide"><span class="mono faint small ellipsis">{{ r.target }}</span></td>
-          <td><span class="pill pill-{% if r.ok %}up{% else %}down{% endif %}"><i></i>{{ r.status }}</span></td>
+          <td><span class="pill pill-{% if r.ok %}up{% else %}down{% endif %}" title="HTTP {{ r.status }}"><i></i>{% if r.ok %}OK{% else if r.status == 401 || r.status == 403 %}Refused{% else if r.status == 429 %}Rate limited{% else if r.status >= 500 %}Error{% else %}Rejected{% endif %}</span></td>
           <td class="hide-sm mono faint small">{{ r.ip }}</td>
         </tr>
         {% endfor %}

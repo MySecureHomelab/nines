@@ -17,7 +17,7 @@ use crate::error::ApiError;
 use crate::notify::{self, CATEGORIES, FieldType, KINDS, human_duration};
 use crate::pages::{
     CheckRow, PageAdmin, PageEditor, PageError, PageResult, PageViewer, Shell, Stat, human, iso,
-    latency_label, redirect, render, same_origin, shell,
+    redirect, render, same_origin, shell,
 };
 use crate::svg;
 
@@ -89,6 +89,7 @@ struct AlertCard {
     started_human: String,
     duration: String,
     cause: String,
+    cause_full: String,
     acked_by: Option<String>,
     chips: Vec<ChannelChip>,
 }
@@ -100,6 +101,7 @@ struct AlertRow {
     started_human: String,
     duration: String,
     cause: String,
+    cause_full: String,
     notified: i64,
     failed: i64,
 }
@@ -259,7 +261,8 @@ pub async fn alerts(PageViewer(user): PageViewer, pool: Data<MySqlPool>) -> Page
                 started_iso: iso(a.started_at),
                 started_human: human(a.started_at),
                 duration: duration_until(a.started_at, None),
-                cause: a.cause.unwrap_or_default(),
+                cause: crate::monitors::readable_error(&a.cause.clone().unwrap_or_default()),
+                cause_full: a.cause.unwrap_or_default(),
                 acked_by: a
                     .acked_by
                     .or(a.acknowledged_at.map(|_| "a deleted user".into())),
@@ -273,7 +276,8 @@ pub async fn alerts(PageViewer(user): PageViewer, pool: Data<MySqlPool>) -> Page
                 started_iso: iso(a.started_at),
                 started_human: human(a.started_at),
                 duration: duration_until(a.started_at, a.resolved_at),
-                cause: a.cause.unwrap_or_default(),
+                cause: crate::monitors::readable_error(&a.cause.clone().unwrap_or_default()),
+                cause_full: a.cause.unwrap_or_default(),
                 notified: a.notified,
                 failed: a.failed,
             })
@@ -415,7 +419,7 @@ pub async fn alert_detail(
     .bind(a.resolved_at.map_or_else(Utc::now, |r| r + Duration::minutes(2)))
     .fetch_all(pool.get_ref())
     .await?;
-    let ups: Vec<bool> = checks.iter().rev().map(|c| c.status == "up").collect();
+    let ups: Vec<&str> = checks.iter().rev().map(|c| c.status.as_str()).collect();
 
     render(AlertDetail {
         shell: shell(&pool, &user, "alerts").await?,
@@ -431,18 +435,13 @@ pub async fn alert_detail(
         timeline,
         deliveries: delivery_rows(deliveries),
         dots: svg::dots(&ups),
-        checks: checks
-            .into_iter()
-            .take(30)
-            .map(|c| CheckRow {
-                http_status: c.http_status.map_or_else(|| "—".into(), |s| s.to_string()),
-                latency: latency_label(c.latency_ms.map(i64::from)),
-                error: c.error.unwrap_or_default(),
-                at_iso: iso(c.checked_at),
-                at_human: human(c.checked_at),
-                status: c.status,
-            })
-            .collect(),
+        checks: crate::pages::group_checks(
+            checks
+                .into_iter()
+                .map(|c| (c.status, c.http_status.map_or_else(|| "—".into(), |s| s.to_string()), c.latency_ms, c.error, c.checked_at))
+                .collect(),
+            30,
+        ),
     })
 }
 

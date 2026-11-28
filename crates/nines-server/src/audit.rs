@@ -88,6 +88,7 @@ fn label(method: &Method, pattern: &str, status: u16) -> String {
         ("POST", "/admin/status-pages/{id}/logo") => "Uploaded status page logo",
         ("POST", "/admin/status-pages/{id}/logo/delete") => "Removed status page logo",
         ("POST", "/admin/backup/import") | ("POST", "/api/backup") => "Imported backup",
+        ("POST", "/api/sync") => "Synced declared monitors",
         ("POST", "/admin/users/{id}/reset-2fa") => "Reset user 2FA",
         ("POST", "/account/tokens/{id}/delete") | ("DELETE", "/api/tokens/{id}") => {
             "Revoked API token"

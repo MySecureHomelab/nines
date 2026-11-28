@@ -4,7 +4,7 @@
 <section class="panel">
   <header class="panel-head"><h2>{{ title }}</h2><span class="label">Times in UTC</span></header>
   {% if list.is_empty() %}
-  <p class="empty">None.</p>
+  {% call ui::empty("wrench", "No maintenance scheduled", "Planned windows silence alerts and show on status pages.", "") %}{% endcall %}
   {% else %}
   <div class="table-wrap">
     <table class="table">

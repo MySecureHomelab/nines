@@ -13,7 +13,7 @@
   <button class="btn btn-primary" type="submit">{% call ui::icon("plus") %}{% endcall %}Add user</button>
 </form>
 <section class="panel">
-  <header class="panel-head"><h2>{{ users.len() }} users</h2><span class="label">Viewer: read only · Editor: apps, incidents, maintenance · Admin: everything</span></header>
+  <header class="panel-head"><h2>{{ users.len() }} {% if users.len() == 1 %}user{% else %}users{% endif %}</h2><span class="label">Viewer: read only · Editor: apps, incidents, maintenance · Admin: everything</span></header>
   <div class="table-wrap">
     <table class="table">
       <thead><tr><th>Email</th><th>Role</th><th class="hide-sm">Security</th><th class="hide-sm">Created</th><th><span class="sr-only">Actions</span></th></tr></thead>
@@ -29,7 +29,7 @@
             </form>
           </td>
           <td class="hide-sm small">{% if u.totp_enabled %}<span class="tag">2FA</span>{% endif %}{% if u.sso %} <span class="tag">SSO</span>{% endif %}{% if !u.totp_enabled && !u.sso %}<span class="faint">password</span>{% endif %}</td>
-          <td class="hide-sm mono faint small">{{ u.created_at.format("%Y-%m-%d") }}</td>
+          <td class="hide-sm mono faint small"><time datetime="{{ u.created_at.to_rfc3339() }}" data-rel>{{ u.created_at.format("%Y-%m-%d") }}</time></td>
           <td class="right">
             <div class="actions actions-end">
               {% if u.totp_enabled %}<form method="post" action="/admin/users/{{ u.id }}/reset-2fa" data-confirm="Turn off 2FA for {{ u.email }}?"><button class="btn btn-sm" type="submit">Reset 2FA</button></form>{% endif %}

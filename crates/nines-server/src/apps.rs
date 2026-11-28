@@ -159,6 +159,11 @@ macro_rules! app_select {
 }
 
 impl App {
+    /// Libellé du type de check ("HTTP(S)", "Ping (ICMP)"…).
+    pub fn kind_label(&self) -> &'static str {
+        monitors::kind(&self.check_type).map_or("HTTP(S)", |k| k.label)
+    }
+
     pub fn config(&self) -> Config {
         monitors::decrypt(self.config_blob.as_deref())
     }

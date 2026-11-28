@@ -206,6 +206,11 @@ pub fn latency_label(ms: Option<i64>) -> String {
     ms.map_or_else(|| "—".into(), |ms| format!("{ms} ms"))
 }
 
+/// "1 check", "3 checks".
+pub fn plural(n: i64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n.abs() == 1 { one } else { many })
+}
+
 // ---------- Requêtes de stats ----------
 
 #[derive(sqlx::FromRow)]
@@ -628,6 +633,8 @@ struct Failure {
     at_iso: String,
     at_human: String,
     error: String,
+    error_full: String,
+    count: usize,
 }
 
 #[derive(sqlx::FromRow)]
@@ -660,7 +667,7 @@ pub async fn overview(PageViewer(user): PageViewer, pool: Data<MySqlPool>) -> Pa
 
     let failures: Vec<FailureRow> = sqlx::query_as(
         "SELECT c.app_id, a.name, c.checked_at, c.error FROM checks c JOIN apps a ON a.id = c.app_id
-         WHERE c.status = 'down' ORDER BY c.checked_at DESC LIMIT 8",
+         WHERE c.status = 'down' ORDER BY c.checked_at DESC LIMIT 200",
     )
     .fetch_all(pool.get_ref())
     .await?;
@@ -690,7 +697,7 @@ pub async fn overview(PageViewer(user): PageViewer, pool: Data<MySqlPool>) -> Pa
             Stat {
                 label: "Uptime 24h",
                 value: svg::fmt_pct(uptime),
-                hint: format!("{total} checks"),
+                hint: plural(total, "check", "checks"),
                 tone: svg::tone(uptime),
             },
             Stat {
@@ -702,16 +709,21 @@ pub async fn overview(PageViewer(user): PageViewer, pool: Data<MySqlPool>) -> Pa
                 tone: "none",
             },
         ],
-        failures: failures
-            .into_iter()
-            .map(|f| Failure {
-                app_id: f.app_id,
-                app: f.name,
-                at_iso: iso(f.checked_at),
-                at_human: human(f.checked_at),
-                error: f.error.unwrap_or_default(),
-            })
-            .collect(),
+        failures: {
+            // Échecs consécutifs d'une même app pour la même cause : une ligne, avec le compte.
+            let mut out: Vec<Failure> = Vec::new();
+            for f in failures {
+                let full = f.error.unwrap_or_default();
+                let error = crate::monitors::readable_error(&full);
+                let full_list = out.len() == 8;
+                match out.last_mut() {
+                    Some(last) if last.app_id == f.app_id && last.error == error => last.count += 1,
+                    _ if full_list => break,
+                    _ => out.push(Failure { app_id: f.app_id, app: f.name, at_iso: iso(f.checked_at), at_human: human(f.checked_at), error, error_full: full, count: 1 }),
+                }
+            }
+            out
+        },
         apps,
     })
 }
@@ -720,6 +732,7 @@ struct GroupChip {
     id: u64,
     name: String,
     active: bool,
+    count: i64,
 }
 
 #[derive(Template)]
@@ -727,6 +740,7 @@ struct GroupChip {
 struct AppsPage {
     shell: Shell,
     all_active: bool,
+    total: i64,
     chips: Vec<GroupChip>,
     apps: Vec<AdminApp>,
     /// Glisser-déposer actif : liste complète (pas de filtre) et droit d'édition.
@@ -749,14 +763,20 @@ pub async fn apps_list(
     pool: Data<MySqlPool>,
     q: web::Query<AppsQuery>,
 ) -> PageResult {
+    let counts: Vec<(Option<u64>, i64)> = sqlx::query_as("SELECT group_id, COUNT(*) FROM apps GROUP BY group_id")
+        .fetch_all(pool.get_ref())
+        .await?;
+    let count_of = |g: u64| counts.iter().find(|(id, _)| *id == Some(g)).map_or(0, |c| c.1);
     render(AppsPage {
         reorder: q.group.is_none() && auth::level(&user.role) >= 2,
         shell: shell(&pool, &user, "apps").await?,
         all_active: q.group.is_none(),
+        total: counts.iter().map(|c| c.1).sum(),
         chips: group_list(&pool)
             .await?
             .into_iter()
             .map(|(id, name)| GroupChip {
+                count: count_of(id),
                 id,
                 name,
                 active: q.group == Some(id),
@@ -773,8 +793,51 @@ pub struct CheckRow {
     pub http_status: String,
     pub latency: String,
     pub error: String,
+    pub error_full: String,
+    /// Nombre de checks consécutifs identiques regroupés dans cette ligne.
+    pub count: usize,
     pub at_iso: String,
     pub at_human: String,
+}
+
+/// Un check à afficher : (statut, valeur affichée, latence, erreur brute, date).
+pub type CheckItem = (String, String, Option<u32>, Option<String>, DateTime<Utc>);
+
+/// Regroupe les checks consécutifs identiques (statut, valeur, erreur), du plus récent au plus ancien.
+pub fn group_checks(items: Vec<CheckItem>, max_rows: usize) -> Vec<CheckRow> {
+    // (premier check du groupe = le plus récent, compte, latence min, latence max)
+    let mut rows: Vec<(CheckItem, usize, Option<u32>, Option<u32>)> = Vec::new();
+    for it in items {
+        if let Some((head, n, lo, hi)) = rows.last_mut()
+            && head.0 == it.0 && head.1 == it.1 && head.3 == it.3 {
+                *n += 1;
+                if let Some(l) = it.2 {
+                    *lo = Some(lo.map_or(l, |x| x.min(l)));
+                    *hi = Some(hi.map_or(l, |x| x.max(l)));
+                }
+                continue;
+            }
+        if rows.len() == max_rows {
+            break;
+        }
+        let lat = it.2;
+        rows.push((it, 1, lat, lat));
+    }
+    rows.into_iter()
+        .map(|((status, value, _, error, at), count, lo, hi)| CheckRow {
+            latency: match (lo, hi) {
+                (Some(lo), Some(hi)) if lo != hi => format!("{lo}–{hi} ms"),
+                (_, hi) => latency_label(hi.map(i64::from)),
+            },
+            error: error.as_deref().map(crate::monitors::readable_error).unwrap_or_default(),
+            error_full: error.unwrap_or_default(),
+            count,
+            http_status: value,
+            at_iso: iso(at),
+            at_human: human(at),
+            status,
+        })
+        .collect()
 }
 
 #[derive(sqlx::FromRow)]
@@ -816,6 +879,7 @@ struct AppDetail {
     open_incident: Option<(u64, String)>,
     /// URL de push complète (heartbeat, éditeurs seulement).
     push_url: Option<String>,
+    sla_target: String,
     cert_days: Option<i64>,
 }
 
@@ -879,17 +943,11 @@ pub async fn app_detail(
     } else {
         format!("Last {} min", span.num_minutes().max(1))
     };
-    let last: Vec<bool> = day
-        .iter()
-        .rev()
-        .take(90)
-        .rev()
-        .map(|c| c.status != "down")
-        .collect();
+    let last: Vec<&str> = day.iter().rev().take(120).rev().map(|c| c.status.as_str()).collect();
 
     let recent: Vec<CheckDb> = sqlx::query_as(
         "SELECT checked_at, CAST(status AS CHAR) AS status, http_status, latency_ms, metric, error
-         FROM checks WHERE app_id = ? ORDER BY checked_at DESC LIMIT 50",
+         FROM checks WHERE app_id = ? ORDER BY checked_at DESC LIMIT 500",
     )
     .bind(id)
     .fetch_all(pool.get_ref())
@@ -928,7 +986,7 @@ pub async fn app_detail(
         },
         "tls" => Stat {
             label: "Certificate",
-            value: cert_days.map_or("—".into(), |d| format!("{d} days")),
+            value: cert_days.map_or("—".into(), |d| plural(d, "day", "days")),
             hint: app.cert_expires_at.map(|e| format!("expires {}", e.format("%Y-%m-%d"))).unwrap_or_default(),
             tone: match cert_days {
                 Some(d) if d < 0 => "down",
@@ -940,7 +998,7 @@ pub async fn app_detail(
         "ping" => Stat {
             label: "Packet loss",
             value: day.last().and_then(|c| c.metric).map_or("—".into(), |m| format!("{m:.0}%")),
-            hint: format!("{} pings every {}s", cfg.count.unwrap_or(3), app.interval_seconds),
+            hint: format!("{} every {}s", plural(i64::from(cfg.count.unwrap_or(3)), "ping", "pings"), app.interval_seconds),
             tone: "none",
         },
         "dns" => Stat {
@@ -957,7 +1015,9 @@ pub async fn app_detail(
         },
     };
     let kind = app.check_type.clone();
+    let sla_target = crate::settings::load(&pool).await?.sla_target;
     render(AppDetail {
+        sla_target: format!("{sla_target}"),
         push_url,
         cert_days,
         channels,
@@ -996,17 +1056,13 @@ pub async fn app_detail(
         chart: svg::latency_chart(&points, chart_from, to),
         chart_window,
         dots: svg::dots(&last),
-        checks: recent
-            .into_iter()
-            .map(|c| CheckRow {
-                http_status: check_value(&kind, &c),
-                latency: latency_label(c.latency_ms.map(i64::from)),
-                error: c.error.unwrap_or_default(),
-                at_iso: iso(c.checked_at),
-                at_human: human(c.checked_at),
-                status: c.status,
-            })
-            .collect(),
+        checks: group_checks(
+            recent
+                .into_iter()
+                .map(|c| (c.status.clone(), check_value(&kind, &c), c.latency_ms, c.error.clone(), c.checked_at))
+                .collect(),
+            40,
+        ),
         app,
     })
 }
@@ -1491,6 +1547,26 @@ pub async fn asset(path: web::Path<String>) -> HttpResponse {
         .content_type(ctype)
         .insert_header((header::CACHE_CONTROL, "no-cache"))
         .body(body)
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+
+    #[test]
+    fn consecutive_identical_checks_are_grouped() {
+        let t = Utc::now();
+        let it = |s: &str, v: &str, l: Option<u32>, e: Option<&str>| (s.to_string(), v.to_string(), l, e.map(str::to_owned), t);
+        let rows = group_checks(
+            vec![it("up", "200", Some(60), None), it("up", "200", Some(380), None), it("up", "200", Some(58), None), it("down", "—", None, Some("connection refused")), it("up", "200", Some(70), None)],
+            10,
+        );
+        assert_eq!(rows.len(), 3);
+        assert_eq!((rows[0].count, rows[0].latency.as_str()), (3, "58–380 ms"));
+        assert_eq!(rows[1].error, "Connection refused");
+        assert_eq!(rows[2].count, 1);
+        assert_eq!(group_checks(vec![it("up", "200", Some(1), None), it("down", "—", None, None)], 1).len(), 1, "max rows");
+    }
 }
 
 #[cfg(test)]

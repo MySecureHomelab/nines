@@ -25,6 +25,7 @@ pub fn tr(lang: &str, key: &str) -> &'static str {
         "paused" => "Paused", "En pause";
         "banner_up" => "All systems operational", "Tous les services sont opérationnels";
         "banner_warn" => "Partial outage", "Panne partielle";
+        "banner_degraded" => "Degraded performance", "Performances dégradées";
         "banner_down" => "Major outage", "Panne majeure";
         "banner_none" => "Awaiting first checks", "En attente des premiers contrôles";
         "banner_maintenance" => "Scheduled maintenance in progress", "Maintenance planifiée en cours";

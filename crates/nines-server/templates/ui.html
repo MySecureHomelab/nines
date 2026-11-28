@@ -7,3 +7,6 @@
 {% macro stage(status) %}{% if status == "investigating" %}Investigating{% else if status == "identified" %}Identified{% else if status == "monitoring" %}Monitoring{% else %}Resolved{% endif %}{% endmacro %}
 
 {% macro stage_badge(status) %}<span class="stage stage-{{ status }}">{% call stage(status) %}{% endcall %}</span>{% endmacro %}
+
+{# État vide unique : pictogramme, titre, phrase. `tone` = "ok" pour un état sain (tout va bien). #}
+{% macro empty(icon_name, title, text, tone) %}<div class="empty{% if tone == "ok" %} empty-ok{% endif %}"><span class="empty-icon">{% call icon(icon_name) %}{% endcall %}</span><strong>{{ title }}</strong>{% if !text.is_empty() %}<p>{{ text }}</p>{% endif %}</div>{% endmacro %}

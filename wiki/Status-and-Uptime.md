@@ -72,15 +72,15 @@ A group, and the banner of a status page, combine the statuses of their apps
 | Apps | Result |
 | --- | --- |
 | all `up` | operational |
-| at least one `degraded`, none `down` | degraded ("warn") |
+| at least one `degraded`, none `down` | degraded performance |
 | some `down` and some `up` or `degraded` | partial outage ("warn") |
 | all `down` | major outage |
 | none checked yet | no data |
 
 If the result is operational or no data and at least one app is in maintenance,
 the banner shows maintenance instead. The JSON endpoint reports the same result
-as `operational`, `partial_outage` (any warn), `major_outage`, `maintenance` or
-`unknown`.
+as `operational`, `degraded_performance`, `partial_outage`, `major_outage`,
+`maintenance` or `unknown`. The banner, the embed and the JSON use the same rule.
 
 ## Retention and rollups
 
