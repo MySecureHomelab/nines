@@ -61,12 +61,13 @@ Import **merges** into the current configuration and never overwrites:
 | Group | a group with the same name exists | |
 | App | an app with the same name exists | Validated like a new app; an invalid one aborts the whole import. Its group is matched by name. |
 | Channel | a channel with the same name exists, or the kind is unknown | Followed apps and groups are matched by name. |
-| Status page | a page with the same slug exists | The custom domain and the default flag are not restored. |
+| Status page | a page with the same slug exists | The custom domain is restored unless another page already uses it; the page becomes the default if it was the default in the backup. |
 | On-call schedule | a schedule with the same name exists, or the date is invalid | Members are matched by email; unknown emails are dropped. |
 
 Things to know:
 
-- **Settings are not imported.** Set them again after importing into a new instance.
+- Settings (instance name, retention, reminders, SLA target) are restored: the
+  values of the backup replace the current ones, validated like `PUT /api/settings`.
 - Everything runs in one transaction: either the whole import applies, or nothing.
 - With a different `SECRET_KEY`, encrypted configs cannot be read: imported
   channels have no usable credentials (their deliveries fail until the secrets

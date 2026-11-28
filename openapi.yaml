@@ -723,15 +723,14 @@ paths:
       operationId: editIncident
       summary: Edit incident metadata
       description: |
-        Minimum role: editor. Despite the PATCH verb, `title` and `severity` are required and
-        `app_ids` replaces the affected apps (omitting it clears them). Does not change the
-        status (post an update for that) and does not notify.
+        Minimum role: editor. Only the fields sent change; `app_ids`, when sent, replaces the
+        affected apps. Does not change the status (post an update for that) and does not notify.
       x-min-role: editor
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/IncidentMeta' }
+            schema: { $ref: '#/components/schemas/IncidentPatch' }
       responses:
         '200':
           description: Updated.
@@ -945,6 +944,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
     delete:
       tags: [On-call]
@@ -1931,17 +1931,15 @@ components:
           type: array
           items: { type: integer, format: int64 }
           default: []
-    IncidentMeta:
+    IncidentPatch:
       type: object
-      required: [title, severity]
       properties:
         title: { type: string, minLength: 1, maxLength: 200 }
         severity: { $ref: '#/components/schemas/Severity' }
-        public: { type: boolean, default: true }
+        public: { type: boolean }
         app_ids:
           type: array
           items: { type: integer, format: int64 }
-          default: []
     IncidentStepInput:
       type: object
       required: [status, message]

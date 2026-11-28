@@ -46,6 +46,34 @@ Sign in at `/login` and change the password from **Account** (or
 `PUT /api/auth/password`). If the password is lost, see
 [Troubleshooting](Troubleshooting#lost-admin-password).
 
+## Published image
+
+Releases are published to the GitHub Container Registry as
+`ghcr.io/mysecurehomelab/nines`, tagged with the version (`0.1.0`) and `latest`.
+To run it without building, replace `build: .` in `compose.yml` with:
+
+```yaml
+  server:
+    image: ghcr.io/mysecurehomelab/nines:0.1.0
+```
+
+Pin a version rather than `latest` in production, and read the
+[changelog](https://github.com/MySecureHomelab/nines/blob/main/CHANGELOG.md)
+before upgrading.
+
+### Publishing a release (maintainers)
+
+1. Bump `version` under `[workspace.package]` in `Cargo.toml` and move the
+   `Unreleased` entries of `CHANGELOG.md` under a `## [x.y.z] - date` heading.
+2. Commit and push to `main`.
+3. Run the **Release** workflow from the Actions tab (amd64, or amd64 and arm64).
+   It pushes `ghcr.io/<owner>/nines:<version>` and `:latest`, tags `v<version>`
+   and creates the GitHub release from the changelog section. Running it again
+   for the same version pushes the image again and leaves the release as is.
+
+The first push creates the package as private; make it public once from the
+package settings on GitHub.
+
 ## Running from source
 
 Requires a recent stable Rust toolchain (edition 2024).
@@ -133,7 +161,8 @@ services:
 
 ## Upgrading
 
-Pull the new code, rebuild and restart. Migrations run automatically at start-up.
+Pull the new image (or the new code and rebuild) and restart. Migrations run
+automatically at start-up.
 Take a database dump first (see [Backup and restore](Backup-and-Restore)).
 
 ```bash

@@ -86,6 +86,12 @@ impl Settings {
 
 pub async fn save(pool: &MySqlPool, s: &Settings) -> ApiResult<()> {
     let mut tx = pool.begin().await?;
+    write(&mut tx, s).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn write(tx: &mut sqlx::Transaction<'_, sqlx::MySql>, s: &Settings) -> Result<(), sqlx::Error> {
     for (k, v) in [
         ("instance_name", s.instance_name.clone()),
         ("retention_days", s.retention_days.to_string()),
@@ -95,10 +101,9 @@ pub async fn save(pool: &MySqlPool, s: &Settings) -> ApiResult<()> {
         sqlx::query("INSERT INTO settings (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)")
             .bind(k)
             .bind(v)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
     }
-    tx.commit().await?;
     Ok(())
 }
 

@@ -455,7 +455,35 @@ pub async fn import(pool: &MySqlPool, data: &Value) -> ApiResult<Value> {
         *created.entry(k.to_owned()).or_insert(json!(0)) =
             json!(created.get(k).and_then(Value::as_i64).unwrap_or(0) + 1)
     };
+    // Réglages : les valeurs de la sauvegarde remplacent les actuelles (validées comme via l'API).
+    let mut st = crate::settings::load(pool).await?;
+    let saved: std::collections::HashMap<String, String> = data
+        .get("settings")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|kv| (s(kv, "key"), s(kv, "value")))
+        .collect();
+    if !saved.is_empty() {
+        if let Some(v) = saved.get("instance_name") {
+            st.instance_name = v.clone();
+        }
+        if let Some(v) = saved.get("retention_days").and_then(|v| v.parse().ok()) {
+            st.retention_days = v;
+        }
+        if let Some(v) = saved.get("remind_every_minutes").and_then(|v| v.parse().ok()) {
+            st.remind_every_minutes = v;
+        }
+        if let Some(v) = saved.get("sla_target").and_then(|v| v.parse().ok()) {
+            st.sla_target = v;
+        }
+        st = st.validate()?;
+    }
     let mut tx = pool.begin().await?;
+    if !saved.is_empty() {
+        crate::settings::write(&mut tx, &st).await?;
+        count("settings");
+    }
     for g in data
         .get("groups")
         .and_then(Value::as_array)

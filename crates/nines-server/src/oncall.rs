@@ -96,6 +96,13 @@ pub async fn save(pool: &MySqlPool, id: Option<u64>, i: &Input) -> ApiResult<u64
     let mut tx = pool.begin().await?;
     let id = match id {
         Some(id) => {
+            let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM oncall_schedules WHERE id = ?)")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+            if !exists {
+                return Err(ApiError::NotFound);
+            }
             sqlx::query("UPDATE oncall_schedules SET name = ?, rotation_days = ?, starts_on = ? WHERE id = ?")
                 .bind(&name)
                 .bind(i.rotation_days)

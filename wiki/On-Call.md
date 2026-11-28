@@ -58,7 +58,7 @@ curl -X POST https://status.example.com/api/oncall \
 | --- | --- |
 | `GET /api/oncall` | viewer |
 | `POST /api/oncall` (returns `{"id": ...}`) | editor |
-| `PUT /api/oncall/{id}` (full replacement, returns `204`) | editor |
+| `PUT /api/oncall/{id}` (full replacement, returns `204`, `404` for an unknown id) | editor |
 | `DELETE /api/oncall/{id}` | editor |
 
 In the list, `members` is an array of `[user_id, email]` pairs. Deleting a user

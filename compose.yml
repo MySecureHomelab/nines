@@ -25,7 +25,9 @@ services:
       # Clé de dev uniquement. En prod : openssl rand -hex 32, et ne jamais la changer (elle chiffre les secrets).
       SECRET_KEY: ${SECRET_KEY:-dev-only-secret-key-change-me-in-production}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
-      RUST_LOG: info
+      RUST_LOG: ${RUST_LOG:-info}
+      PORT: ${PORT:-8080}
+      BIND_ADDR: ${BIND_ADDR:-0.0.0.0}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@localhost}
       ALLOW_REGISTER: ${ALLOW_REGISTER:-false}
       TRUST_PROXY: ${TRUST_PROXY:-false}
@@ -34,10 +36,12 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:-}
       OIDC_DEFAULT_ROLE: ${OIDC_DEFAULT_ROLE:-viewer}
+      OIDC_AUTO_CREATE: ${OIDC_AUTO_CREATE:-true}
       OIDC_LABEL: ${OIDC_LABEL:-SSO}
     ports:
-      - "8080:8080"
+      - "${PORT:-8080}:${PORT:-8080}"
     depends_on:
       mariadb:
         condition: service_healthy

@@ -18,7 +18,7 @@ Load it in Swagger UI, Redoc, Postman or an OpenAPI client generator.
 - Ids are positive integers.
 - Lists accept `limit` (default 100, clamped to 1..1000) where documented.
 - `POST` that creates returns `201` with the object; `DELETE` returns `204`.
-- `PATCH` changes only the fields sent (apps, groups, user role). `PUT` replaces
+- `PATCH` changes only the fields sent (apps, groups, incidents, user role). `PUT` replaces
   the whole object (channels, maintenance, on-call, settings).
 - Write-only secrets come back as `********`; sending `********` or an empty value
   keeps the stored secret.

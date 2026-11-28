@@ -46,8 +46,8 @@ curl -X POST https://status.example.com/api/incidents/17/updates \
 
 `status` defaults to `investigating` and `public` to `true`.
 `PATCH /api/incidents/{id}` edits the title, severity, visibility and affected
-apps; it requires `title` and `severity` and replaces the app list (an omitted
-`app_ids` clears it). It does not change the status and does not notify.
+apps. Only the fields sent change; `app_ids`, when sent, replaces the app list.
+It does not change the status and does not notify.
 
 The declaration and every update of a **manual** incident send an `incident`
 event to the channels that:

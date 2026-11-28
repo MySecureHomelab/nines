@@ -81,6 +81,8 @@ docker compose logs server | grep -A1 "Admin account created"
 
 Open <http://localhost:8080/login> and sign in with the email and password printed in the log. Add your first app from **Apps → New app**; its first check runs within a few seconds. The public status page is at <http://localhost:8080/>.
 
+Prefer a prebuilt image? Releases are published as `ghcr.io/mysecurehomelab/nines:<version>` and `:latest` ([changelog](CHANGELOG.md)).
+
 For production (reverse proxy, `PUBLIC_URL`, cookies, SSO), see [Installation](https://github.com/MySecureHomelab/nines/wiki/Installation).
 
 ## Configuration
@@ -178,4 +180,4 @@ Lost the admin password? Run `DELETE FROM users WHERE role = 'admin'` and restar
 
 ## License
 
-MIT
+[MIT](LICENSE)

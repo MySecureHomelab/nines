@@ -574,14 +574,38 @@ pub async fn api_create(
     Ok(HttpResponse::Created().json(full(&pool, id).await?))
 }
 
+/// PATCH : seuls les champs présents changent.
+#[derive(Deserialize)]
+pub struct IncidentPatch {
+    title: Option<String>,
+    severity: Option<String>,
+    public: Option<bool>,
+    app_ids: Option<Vec<u64>>,
+}
+
 pub async fn api_update(
     _: Editor,
     pool: Data<MySqlPool>,
     id: web::Path<u64>,
-    body: web::Json<IncidentMeta>,
+    body: web::Json<IncidentPatch>,
 ) -> ApiResult<HttpResponse> {
     let id = id.into_inner();
-    update_meta(&pool, id, body.into_inner()).await?;
+    let cur = fetch(&pool, id).await?;
+    let p = body.into_inner();
+    let app_ids = match p.app_ids {
+        Some(ids) => ids,
+        None => sqlx::query_scalar("SELECT app_id FROM incident_apps WHERE incident_id = ?")
+            .bind(id)
+            .fetch_all(pool.get_ref())
+            .await?,
+    };
+    let meta = IncidentMeta {
+        title: p.title.unwrap_or(cur.title),
+        severity: p.severity.unwrap_or(cur.severity),
+        public: p.public.unwrap_or(cur.public),
+        app_ids,
+    };
+    update_meta(&pool, id, meta).await?;
     Ok(HttpResponse::Ok().json(full(&pool, id).await?))
 }
 

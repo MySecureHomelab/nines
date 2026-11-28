@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to nines are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/). The version comes from
+`Cargo.toml` (`workspace.package.version`); the release workflow tags and
+publishes it.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-28
+
+First release.
+
+### Monitoring
+- Check types: HTTP(S) (method, headers, body, Basic/Bearer auth, accepted
+  status codes, redirects, TLS verification, keyword, regex, JSON path,
+  certificate expiry), TLS certificate, TCP port, ping (ICMP), DNS record
+  (record type, resolver, expected values, change detection) and heartbeat
+  (push URL).
+- States up, degraded and down; quick retries; latency threshold.
+- Groups, drag and drop ordering, retention of raw checks and daily rollups.
+
+### Alerting
+- Alerts after N consecutive failures, one notification on failure and one on
+  recovery, acknowledgement, escalation and reminders.
+- 20 notification channels with routing, event filters, minimum severity,
+  quiet hours, message templates, a durable delivery queue and delivery log.
+- On-call rotations and maintenance windows.
+
+### Incidents and status pages
+- Manual and automatic incidents with four severities and a public timeline.
+- Multiple status pages with slug or custom domain, English or French,
+  branding, service selection, Atom feed, public JSON, iframe embed and SVG
+  badges.
+
+### Platform
+- Roles (admin, editor, viewer, member), TOTP 2FA, OpenID Connect SSO,
+  personal API tokens with scopes, audit log.
+- SLA reports (page, JSON, CSV), configuration backup and restore, Prometheus
+  metrics, multi-instance scheduling on one database.
+- JSON API described by `openapi.yaml`, documentation in the GitHub wiki.
+
+[Unreleased]: https://github.com/MySecureHomelab/nines/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/MySecureHomelab/nines/releases/tag/v0.1.0

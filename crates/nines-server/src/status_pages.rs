@@ -1113,15 +1113,31 @@ pub async fn import_one(tx: &mut Transaction<'_, MySql>, v: &Value) -> Result<bo
         .and_then(Value::as_str)
         .and_then(crate::ops::unb64)
         .filter(|d| sniff_image(d).is_some());
+    // Domaine gardé s'il est valide et pas déjà pris par une page existante.
+    let domain = s("domain").trim().to_lowercase();
+    let mut domain = (domain.len() <= 253
+        && domain.contains('.')
+        && domain.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.'))
+    .then_some(domain);
+    if let Some(d) = &domain {
+        let taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM status_pages WHERE domain = ?)")
+            .bind(d)
+            .fetch_one(&mut **tx)
+            .await?;
+        if taken {
+            domain = None;
+        }
+    }
     let id = sqlx::query(
-        "INSERT INTO status_pages (slug, title, tagline, background, language, accent, logo, logo_type, header_links, footer_links,
+        "INSERT INTO status_pages (slug, title, tagline, background, domain, language, accent, logo, logo_type, header_links, footer_links,
                                    hide_powered, show_uptime, show_latency, history_days, timezone, all_apps)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(s("slug"))
     .bind(s("title"))
     .bind(s("tagline"))
     .bind(if BACKGROUNDS.iter().any(|(k, _)| *k == s("background")) { s("background") } else { "aurora".into() })
+    .bind(domain)
     .bind(if s("language") == "fr" { "fr" } else { "en" })
     .bind(if valid_hex(&s("accent")) { s("accent") } else { "#3ecf8e".into() })
     .bind(logo.as_deref())
@@ -1145,6 +1161,12 @@ pub async fn import_one(tx: &mut Transaction<'_, MySql>, v: &Value) -> Result<bo
         .filter_map(Value::as_str)
     {
         sqlx::query("INSERT IGNORE INTO status_page_apps (page_id, app_id) SELECT ?, id FROM apps WHERE name = ?").bind(id).bind(name).execute(&mut **tx).await?;
+    }
+    if b("is_default", false) {
+        sqlx::query("UPDATE status_pages SET is_default = (id = ?)")
+            .bind(id)
+            .execute(&mut **tx)
+            .await?;
     }
     Ok(true)
 }
