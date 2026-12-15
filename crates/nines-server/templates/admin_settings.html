@@ -10,7 +10,7 @@
   {% if saved %}<p class="notice" role="status">Settings saved.</p>{% endif %}
   <label class="field"><span>Instance name</span><span class="input"><input name="instance_name" value="{{ s.instance_name }}" maxlength="64" required></span><small class="faint">Shown in the admin and in notifications.</small></label>
   <div class="grid-3">
-    <label class="field"><span>Raw check retention (days)</span><span class="input"><input type="number" name="retention_days" value="{{ s.retention_days }}" min="7" max="3650" required></span><small class="faint">Daily aggregates are kept forever.</small></label>
+    <label class="field"><span>State-change retention (days)</span><span class="input"><input type="number" name="retention_days" value="{{ s.retention_days }}" min="7" max="3650" required></span><small class="faint">Raw checks are kept 24 h; daily aggregates forever.</small></label>
     <label class="field"><span>Remind every (minutes)</span><span class="input"><input type="number" name="remind_every_minutes" value="{{ s.remind_every_minutes }}" min="0" max="1440" required></span><small class="faint">While an alert is not acknowledged. 0 = off.</small></label>
     <label class="field"><span>SLA target (%)</span><span class="input"><input type="number" name="sla_target" value="{{ s.sla_target }}" min="50" max="100" step="0.001" required></span><small class="faint">Used by reports.</small></label>
   </div>

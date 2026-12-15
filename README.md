@@ -39,7 +39,7 @@
 | **DNS record** | name | A, AAAA, CNAME, MX, TXT, NS, SOA, CAA, SRV or PTR, custom resolver, expected values, change detection |
 | **Heartbeat (push)** | none | Your cron job or worker calls a private URL; nines alerts when it goes quiet |
 
-Each monitor has an interval and a timeout. It can retry quickly before a failure counts, and it can have a latency threshold. A check is **up**, **degraded** (still available and shown, but no alert) or **down**. Raw checks are kept for a retention period; daily rollups are kept forever.
+Each monitor has an interval and a timeout. It can retry quickly before a failure counts, and it can have a latency threshold. A check is **up**, **degraded** (still available and shown, but no alert) or **down**. Raw checks are kept 24 hours, status changes for a retention period; daily rollups are kept forever.
 
 - **Test** a monitor from its form before saving it, and **Check now** from its page (or `POST /api/apps/{id}/check`).
 - **Multi-region probes:** run `nines-server probe` in other regions or networks and check an app from several locations. It is down only when a quorum agrees; a failure seen from fewer locations shows as degraded, with the locations that see it.

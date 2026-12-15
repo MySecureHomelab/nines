@@ -237,8 +237,8 @@ async fn aggregate(tx: &mut sqlx::MySqlConnection, app_id: u64, location: u64, o
 pub async fn record(pool: &MySqlPool, app_id: u64, location: u64, out: &Outcome) -> Result<(), sqlx::Error> {
     let instance = &settings::load(pool).await?.instance_name;
     let mut tx = pool.begin().await?;
-    let (failures, alert_after): (u32, u8) =
-        sqlx::query_as("SELECT consecutive_failures, alert_after FROM apps WHERE id = ? FOR UPDATE")
+    let (failures, alert_after, prev_status): (u32, u8, String) =
+        sqlx::query_as("SELECT consecutive_failures, alert_after, CAST(status AS CHAR) FROM apps WHERE id = ? FOR UPDATE")
             .bind(app_id)
             .fetch_one(&mut *tx)
             .await?;
@@ -266,8 +266,9 @@ pub async fn record(pool: &MySqlPool, app_id: u64, location: u64, out: &Outcome)
     let out = &Outcome { status: raw_status, error: raw_error, ..out.clone() };
     let (shown, error) = confirm(out.status, out.error.as_deref(), failures, alert_after);
     let status = shown.as_str();
+    // Seuls les changements d'état survivent aux 24 h de brut (voir ops::housekeeping).
     sqlx::query(
-        "INSERT INTO checks (app_id, status, http_status, latency_ms, metric, error) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO checks (app_id, status, http_status, latency_ms, metric, error, transition) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(app_id)
     .bind(status)
@@ -275,6 +276,20 @@ pub async fn record(pool: &MySqlPool, app_id: u64, location: u64, out: &Outcome)
     .bind(out.latency_ms)
     .bind(out.metric)
     .bind(&error)
+    .bind(prev_status != status)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO check_daily (app_id, day, up, degraded, total, latency_sum, latency_count)
+         VALUES (?, UTC_DATE(), ?, ?, 1, ?, ?)
+         ON DUPLICATE KEY UPDATE up = up + VALUES(up), degraded = degraded + VALUES(degraded), total = total + 1,
+                                 latency_sum = latency_sum + VALUES(latency_sum), latency_count = latency_count + VALUES(latency_count)",
+    )
+    .bind(app_id)
+    .bind(u32::from(status != "down"))
+    .bind(u32::from(status == "degraded"))
+    .bind(u64::from(out.latency_ms.unwrap_or(0)))
+    .bind(u32::from(out.latency_ms.is_some()))
     .execute(&mut *tx)
     .await?;
     sqlx::query(

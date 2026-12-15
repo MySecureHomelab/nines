@@ -97,22 +97,23 @@ as `operational`, `degraded_performance`, `partial_outage`, `major_outage`,
 
 Two tables hold check data:
 
-- `checks`: one row per check, with status, latency, HTTP status, metric and error.
+- `checks`: one row per check, with status, latency, HTTP status, metric, error and
+  whether the status changed from the previous check.
 - `check_daily`: one row per app per UTC day with the count of available checks,
   the total count and the latency sum.
 
 A housekeeping task runs at start-up and then every hour. It:
 
-1. recomputes the daily aggregates of the last 7 days from `checks`;
-2. deletes raw checks older than `retention_days` (default 30, minimum 7), in
-   batches of 10 000;
+1. deletes checks older than 24 hours, except status changes;
+2. deletes status changes older than `retention_days` (default 30, minimum 7),
+   in batches of 10 000;
 3. deletes expired sessions, 2FA challenges and SSO states;
 4. deletes finished notification deliveries older than 90 days;
 5. deletes audit entries older than 365 days.
 
-Aggregates are never deleted, so 30/60/90-day bars and SLA reports for any past
+`check_daily` is updated by each check as it is written. Aggregates are never deleted, so 30/60/90-day bars and SLA reports for any past
 month stay available after the raw checks are gone. Deleting an app deletes its
 checks and aggregates.
 
-The admin's latest-checks list and `GET /api/apps/{id}/checks` only show raw
-checks, so they reach back `retention_days` at most.
+The admin's latest-checks list and `GET /api/apps/{id}/checks` show every check
+of the last 24 hours, then only status changes, back `retention_days` at most.

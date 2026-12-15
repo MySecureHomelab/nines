@@ -250,12 +250,12 @@ pub struct WindowStat {
 }
 
 /// Uptime et latence moyenne par app sur les `hours` dernières heures.
-/// Au-delà de 48 h, lu dans les agrégats journaliers (la table brute est purgée selon la rétention).
+/// Au-delà de 24 h, lu dans les agrégats journaliers (le brut n'est gardé que 24 h).
 pub async fn window_stats(
     pool: &MySqlPool,
     hours: i64,
 ) -> Result<HashMap<u64, WindowStat>, sqlx::Error> {
-    let rows: Vec<WindowStat> = if hours <= 48 {
+    let rows: Vec<WindowStat> = if hours <= 24 {
         sqlx::query_as(
             "SELECT app_id, CAST(SUM(status <> 'down') AS SIGNED) AS up, COUNT(*) AS total,
                     CAST(ROUND(AVG(latency_ms)) AS SIGNED) AS avg_latency

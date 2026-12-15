@@ -28,38 +28,21 @@ pub async fn setting_i64(pool: &MySqlPool, key: &str, default: i64) -> i64 {
     .unwrap_or(default)
 }
 
-/// Recalcule les agrégats des 7 derniers jours puis purge par jours entiers :
-/// un jour est soit complet dans `checks`, soit absent, jamais à moitié (agrégats justes).
-/// Recalcule les agrégats des `days` derniers jours depuis la table brute.
-pub async fn rollup(pool: &MySqlPool, days: i64) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO check_daily (app_id, day, up, degraded, total, latency_sum, latency_count)
-         SELECT app_id, DATE(checked_at), SUM(status <> 'down'), SUM(status = 'degraded'), COUNT(*), COALESCE(SUM(latency_ms), 0), COUNT(latency_ms)
-         FROM checks WHERE checked_at >= UTC_DATE() - INTERVAL ? DAY GROUP BY app_id, DATE(checked_at)
-         ON DUPLICATE KEY UPDATE up = VALUES(up), degraded = VALUES(degraded), total = VALUES(total),
-                                 latency_sum = VALUES(latency_sum), latency_count = VALUES(latency_count)",
-    )
-    .bind(days)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
+/// Purge : le brut ne reste que 24 h (debug), les changements d'état `retention_days` (incidents).
+/// Les agrégats journaliers sont tenus à l'insert (checker::record), rien à recalculer ici.
 pub async fn housekeeping(pool: &MySqlPool) -> Result<(), sqlx::Error> {
     let retention = setting_i64(pool, "retention_days", 30).await.max(7);
-    rollup(pool, 7).await?;
     let mut purged = 0u64;
-    loop {
-        let n = sqlx::query(
-            "DELETE FROM checks WHERE checked_at < UTC_DATE() - INTERVAL ? DAY LIMIT 10000",
-        )
-        .bind(retention)
-        .execute(pool)
-        .await?
-        .rows_affected();
-        purged += n;
-        if n < 10000 {
-            break;
+    for (q, days) in [
+        ("DELETE FROM checks WHERE transition = FALSE AND checked_at < NOW() - INTERVAL ? DAY LIMIT 10000", 1),
+        ("DELETE FROM checks WHERE checked_at < UTC_DATE() - INTERVAL ? DAY LIMIT 10000", retention),
+    ] {
+        loop {
+            let n = sqlx::query(q).bind(days).execute(pool).await?.rows_affected();
+            purged += n;
+            if n < 10000 {
+                break;
+            }
         }
     }
     for q in [
@@ -72,7 +55,7 @@ pub async fn housekeeping(pool: &MySqlPool) -> Result<(), sqlx::Error> {
         sqlx::query(q).execute(pool).await?;
     }
     if purged > 0 {
-        info!("housekeeping: purged {purged} raw checks older than {retention} days");
+        info!("housekeeping: purged {purged} checks (raw > 24h, state changes > {retention} days)");
     }
     Ok(())
 }
@@ -255,8 +238,6 @@ struct ReportDb {
 
 pub async fn report(pool: &MySqlPool, month: &str) -> ApiResult<(Vec<ReportRow>, f64)> {
     let (start, end) = month_bounds(month)?;
-    // La journée en cours n'est agrégée que toutes les heures : on la rafraîchit avant le rapport.
-    rollup(pool, 1).await?;
     let target =
         sqlx::query_scalar::<_, String>("SELECT `value` FROM settings WHERE `key` = 'sla_target'")
             .fetch_optional(pool)

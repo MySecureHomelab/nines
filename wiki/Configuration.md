@@ -16,7 +16,7 @@ nines has three layers of configuration:
 | Setting | Default | Range | Effect |
 | --- | --- | --- | --- |
 | `instance_name` | `nines` | 1 to 64 characters | Shown in the admin, on the sign-in page and in every notification (footer, `{{instance}}`). |
-| `retention_days` | `30` | 7 to 3650 | Raw checks older than this are deleted by the hourly housekeeping. Daily aggregates are kept forever. See [Status and uptime](Status-and-Uptime#retention-and-rollups). |
+| `retention_days` | `30` | 7 to 3650 | Status changes older than this are deleted by the hourly housekeeping (other raw checks after 24 h). Daily aggregates are kept forever. See [Status and uptime](Status-and-Uptime#retention-and-rollups). |
 | `remind_every_minutes` | `0` | 0 to 1440 | Re-notify open, unacknowledged alerts every N minutes. `0` disables reminders. See [Alerting](Alerting#reminders). |
 | `sla_target` | `99.9` | 50 to 100 | Uptime target used by the [SLA reports](SLA-Reports). |
 
