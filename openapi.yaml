@@ -379,7 +379,7 @@ paths:
       tags: [Apps]
       operationId: listChecks
       summary: Recent checks of an app
-      description: 'Minimum role: viewer. Newest first. Only raw checks still inside the retention window.'
+      description: 'Minimum role: viewer. Newest first. Every check of the last 24 h, then only status changes inside the retention window.'
       x-min-role: viewer
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -1579,7 +1579,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PublicStatus' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '404': { description: Unknown page, or a private page and the caller is not a signed-in admin. }
   /push/{token}:
     parameters:
       - name: token
@@ -2741,7 +2741,7 @@ components:
       required: [instance_name]
       properties:
         instance_name: { type: string, minLength: 1, maxLength: 64, description: Shown in the admin and in notifications. }
-        retention_days: { type: integer, minimum: 7, maximum: 3650, default: 30, description: Raw check retention. }
+        retention_days: { type: integer, minimum: 7, maximum: 3650, default: 30, description: Retention of status changes. Raw checks are kept 24 hours. }
         remind_every_minutes: { type: integer, minimum: 0, maximum: 1440, default: 0, description: 0 = no reminders. }
         sla_target: { type: number, minimum: 50, maximum: 100, default: 99.9 }
 

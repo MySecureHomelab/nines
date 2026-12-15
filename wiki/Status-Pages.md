@@ -52,6 +52,18 @@ belong to one page only. Behind a reverse proxy, forward the original `Host`.
 | `timezone` | `local` or `utc` | Show dates in the visitor's time zone or in UTC. |
 | `all_apps` | default on | Show every public app, or only the selected ones. |
 | `subscriptions` | default off | Let visitors subscribe to incidents and maintenance by email, Slack or webhook, and show a **Subscribe** link in the header. See [Subscribers](Subscribers). |
+| `is_private` | default off | Only signed-in admins can see the page. See [Private pages](#private-pages). |
+
+## Private pages
+
+A private page exists only for a signed-in admin. For everyone else, every
+address of the page (`/s/<slug>`, its incidents, Atom feed, JSON, embed,
+subscription form, logo and theme) answers `404`, the same as an unknown slug,
+so nothing reveals the page or gets indexed. When the private page is served at
+`/` (the default page, or a custom domain), visitors get an empty animated page
+with a `404` status and `noindex`, without any title, branding or data.
+
+Existing subscribers keep their confirm and unsubscribe links.
 
 ## Which apps appear
 

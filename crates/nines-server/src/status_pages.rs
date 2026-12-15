@@ -49,6 +49,7 @@ pub struct StatusPage {
     pub timezone: String,
     pub all_apps: bool,
     pub subscriptions: bool,
+    pub is_private: bool,
     pub is_default: bool,
 }
 
@@ -57,7 +58,7 @@ macro_rules! page_select {
         concat!(
             "SELECT id, slug, title, tagline, background, domain, CAST(language AS CHAR) AS language, accent,
                     logo IS NOT NULL AS has_logo, header_links, footer_links, hide_powered, show_uptime, show_latency,
-                    history_days, CAST(timezone AS CHAR) AS timezone, all_apps, subscriptions, is_default FROM status_pages ",
+                    history_days, CAST(timezone AS CHAR) AS timezone, all_apps, subscriptions, is_private, is_default FROM status_pages ",
             $tail
         )
     };
@@ -136,6 +137,24 @@ fn host_of(req: &HttpRequest) -> String {
 /// Page servie : par slug (`/s/{slug}`), sinon par domaine personnalisé (Host), sinon la page par défaut.
 /// Renvoie aussi le préfixe des liens internes de la page.
 pub async fn resolve(
+    req: &HttpRequest,
+    pool: &MySqlPool,
+    slug: Option<&str>,
+) -> Result<(StatusPage, String), PageError> {
+    let (p, base) = resolve_any(req, pool, slug).await?;
+    if p.is_private && !is_admin(req).await {
+        return Err(ApiError::NotFound.into());
+    }
+    Ok((p, base))
+}
+
+/// Une page privée n'existe que pour un admin connecté : 404 pour tous les autres (crawlers compris).
+async fn is_admin(req: &HttpRequest) -> bool {
+    crate::auth::current_user(req).await.is_some_and(|u| u.role == "admin")
+}
+
+/// Même résolution que `resolve`, sans le contrôle des pages privées.
+async fn resolve_any(
     req: &HttpRequest,
     pool: &MySqlPool,
     slug: Option<&str>,
@@ -422,8 +441,20 @@ async fn render_status(pool: &MySqlPool, p: StatusPage, base: String) -> PageRes
     })
 }
 
+#[derive(Template)]
+#[template(path = "void.html")]
+struct Void;
+
+/// Accueil : une page privée ne renvoie qu'une page vide animée (404, rien de la page).
 pub async fn status(req: HttpRequest, pool: Data<MySqlPool>) -> PageResult {
-    let (p, base) = resolve(&req, &pool, None).await?;
+    let (p, base) = resolve_any(&req, &pool, None).await?;
+    if p.is_private && !is_admin(&req).await {
+        let html = Void.render().map_err(|_| ApiError::Internal)?;
+        return Ok(HttpResponse::NotFound()
+            .content_type("text/html; charset=utf-8")
+            .insert_header(("X-Robots-Tag", "noindex"))
+            .body(html));
+    }
     render_status(&pool, p, base).await
 }
 
@@ -836,10 +867,12 @@ pub async fn badge_svg(
 
 // ---------- Logo et thème ----------
 
-pub async fn logo(pool: Data<MySqlPool>, id: web::Path<u64>) -> Result<HttpResponse, PageError> {
+pub async fn logo(req: HttpRequest, pool: Data<MySqlPool>, id: web::Path<u64>) -> Result<HttpResponse, PageError> {
+    let admin = is_admin(&req).await;
     let row: Option<(Option<Vec<u8>>, Option<String>)> =
-        sqlx::query_as("SELECT logo, logo_type FROM status_pages WHERE id = ?")
+        sqlx::query_as("SELECT logo, logo_type FROM status_pages WHERE id = ? AND (NOT is_private OR ?)")
             .bind(id.into_inner())
+            .bind(admin)
             .fetch_optional(pool.get_ref())
             .await?;
     match row {
@@ -852,9 +885,11 @@ pub async fn logo(pool: Data<MySqlPool>, id: web::Path<u64>) -> Result<HttpRespo
 }
 
 /// Couleur d'accent de la page, servie en CSS (pas de style inline : CSP stricte).
-pub async fn theme(pool: Data<MySqlPool>, id: web::Path<u64>) -> HttpResponse {
-    let accent: Option<String> = sqlx::query_scalar("SELECT accent FROM status_pages WHERE id = ?")
+pub async fn theme(req: HttpRequest, pool: Data<MySqlPool>, id: web::Path<u64>) -> HttpResponse {
+    let admin = is_admin(&req).await;
+    let accent: Option<String> = sqlx::query_scalar("SELECT accent FROM status_pages WHERE id = ? AND (NOT is_private OR ?)")
         .bind(id.into_inner())
+        .bind(admin)
         .fetch_optional(pool.get_ref())
         .await
         .ok()
@@ -904,6 +939,7 @@ pub struct Input {
     pub timezone: String,
     pub all_apps: bool,
     pub subscriptions: bool,
+    pub is_private: bool,
     pub app_ids: Vec<u64>,
 }
 
@@ -1036,17 +1072,18 @@ pub async fn save(pool: &MySqlPool, id: Option<u64>, i: &Input) -> ApiResult<u64
             .bind(i.timezone.clone())
             .bind(i.all_apps)
             .bind(i.subscriptions)
+            .bind(i.is_private)
     };
     let result = match id {
         Some(id) => q("UPDATE status_pages SET title = ?, slug = ?, tagline = ?, background = ?, domain = ?, language = ?, accent = ?,
                        header_links = ?, footer_links = ?, hide_powered = ?, show_uptime = ?, show_latency = ?, history_days = ?,
-                       timezone = ?, all_apps = ?, subscriptions = ? WHERE id = ?")
+                       timezone = ?, all_apps = ?, subscriptions = ?, is_private = ? WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
             .await
             .map(|_| id),
         None => q("INSERT INTO status_pages (title, slug, tagline, background, domain, language, accent, header_links, footer_links,
-                   hide_powered, show_uptime, show_latency, history_days, timezone, all_apps, subscriptions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                   hide_powered, show_uptime, show_latency, history_days, timezone, all_apps, subscriptions, is_private) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .execute(&mut *tx)
             .await
             .map(|r| r.last_insert_id()),
@@ -1151,8 +1188,8 @@ pub async fn import_one(tx: &mut Transaction<'_, MySql>, v: &Value) -> Result<bo
     }
     let id = sqlx::query(
         "INSERT INTO status_pages (slug, title, tagline, background, domain, language, accent, logo, logo_type, header_links, footer_links,
-                                   hide_powered, show_uptime, show_latency, history_days, timezone, all_apps, subscriptions)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                   hide_powered, show_uptime, show_latency, history_days, timezone, all_apps, subscriptions, is_private)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(s("slug"))
     .bind(s("title"))
@@ -1172,6 +1209,7 @@ pub async fn import_one(tx: &mut Transaction<'_, MySql>, v: &Value) -> Result<bo
     .bind(if s("timezone") == "utc" { "utc" } else { "local" })
     .bind(b("all_apps", true))
     .bind(b("subscriptions", false))
+    .bind(b("is_private", false))
     .execute(&mut **tx)
     .await?
     .last_insert_id();
@@ -1325,6 +1363,7 @@ fn blank() -> Input {
         timezone: "local".into(),
         all_apps: true,
         subscriptions: false,
+        is_private: false,
         app_ids: Vec::new(),
     }
 }
@@ -1334,7 +1373,7 @@ fn parse_form(body: &Bytes) -> Result<Input, PageError> {
         .map_err(|e| PageError(ApiError::BadRequest(format!("invalid form: {e}"))))?;
     let mut f = blank();
     (f.hide_powered, f.show_uptime, f.show_latency, f.all_apps) = (false, false, false, false);
-    f.subscriptions = false;
+    (f.subscriptions, f.is_private) = (false, false);
     for (k, v) in pairs {
         match k.as_str() {
             "title" => f.title = v,
@@ -1353,6 +1392,7 @@ fn parse_form(body: &Bytes) -> Result<Input, PageError> {
             "timezone" => f.timezone = v,
             "all_apps" => f.all_apps = true,
             "subscriptions" => f.subscriptions = true,
+            "is_private" => f.is_private = true,
             "apps" => f.app_ids.extend(v.parse::<u64>().ok()),
             _ => {}
         }
@@ -1378,6 +1418,7 @@ async fn input_of(pool: &MySqlPool, p: &StatusPage) -> Result<Input, sqlx::Error
         timezone: p.timezone.clone(),
         all_apps: p.all_apps,
         subscriptions: p.subscriptions,
+        is_private: p.is_private,
         app_ids: sqlx::query_scalar("SELECT app_id FROM status_page_apps WHERE page_id = ?")
             .bind(p.id)
             .fetch_all(pool)

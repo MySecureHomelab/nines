@@ -61,6 +61,7 @@
       <label class="check"><input type="checkbox" name="show_latency"{% if f.show_latency %} checked{% endif %}><span>Show average response time</span></label>
       <label class="check"><input type="checkbox" name="hide_powered"{% if f.hide_powered %} checked{% endif %}><span>Hide “Powered by nines”</span></label>
       <label class="check"><input type="checkbox" name="subscriptions"{% if f.subscriptions %} checked{% endif %}><span>Let visitors subscribe to updates (email, Slack, webhook)</span></label>
+      <label class="check"><input type="checkbox" name="is_private"{% if f.is_private %} checked{% endif %}><span>Private: only signed-in admins can see it, everyone else gets a 404</span></label>
       <div class="grid-2">
         <label class="field"><span>History</span><span class="input"><select name="history_days">{% for d in [30, 60, 90] %}<option value="{{ d }}"{% if f.history_days == *d %} selected{% endif %}>{{ d }} days</option>{% endfor %}</select></span></label>
         <label class="field"><span>Dates</span><span class="input"><select name="timezone"><option value="local"{% if f.timezone == "local" %} selected{% endif %}>Visitor's time zone</option><option value="utc"{% if f.timezone == "utc" %} selected{% endif %}>UTC</option></select></span></label>

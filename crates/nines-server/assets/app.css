@@ -660,6 +660,13 @@ details.group:not([open]) > summary h2::after { margin-top: 0; transform: rotate
   .hist-row { grid-template-columns: 20px minmax(0, 1fr) auto; }
   .hist-row > .mono, .hist-row > .sev { display: none; }
 }
+/* ---------- Page vide (accueil d'une page privée, hors admin) ---------- */
+.void { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); overflow: hidden; }
+.void-ring { grid-area: 1 / 1; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--faint); animation: void-ripple 4.5s cubic-bezier(.2, .6, .3, 1) infinite; opacity: 0; }
+.void-ring:nth-child(2) { animation-delay: 1.5s; }
+.void-ring:nth-child(3) { animation-delay: 3s; }
+@keyframes void-ripple { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(48); opacity: 0; } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
