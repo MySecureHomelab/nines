@@ -205,26 +205,20 @@ async fn page_incidents(
     limit: u32,
 ) -> ApiResult<Vec<incidents::Incident>> {
     let list = incidents::list(pool, state, true, app, limit).await?;
-    if p.all_apps {
+    if p.all_apps || list.is_empty() {
         return Ok(list);
     }
-    let app_ids: HashSet<u64> = page_apps(pool, p)
-        .await?
-        .into_iter()
-        .map(|a| a.id)
-        .collect();
-    let mut out = Vec::new();
-    for i in list {
-        let touches: Vec<u64> =
-            sqlx::query_scalar("SELECT app_id FROM incident_apps WHERE incident_id = ?")
-                .bind(i.id)
-                .fetch_all(pool)
-                .await?;
-        if touches.iter().any(|a| app_ids.contains(a)) {
-            out.push(i);
-        }
-    }
-    Ok(out)
+    // Incidents qui touchent au moins une app affichée par la page (publique, active, sélectionnée).
+    let mut qb = sqlx::QueryBuilder::new(
+        "SELECT DISTINCT ia.incident_id FROM incident_apps ia
+         JOIN apps a ON a.id = ia.app_id AND a.enabled AND a.public
+         JOIN status_page_apps s ON s.app_id = a.id AND s.page_id = ",
+    );
+    qb.push_bind(p.id).push(" WHERE ia.incident_id IN ");
+    let ids: Vec<u64> = list.iter().map(|i| i.id).collect();
+    crate::pages_incidents::push_in(&mut qb, &ids);
+    let shown: HashSet<u64> = qb.build_query_scalar::<u64>().fetch_all(pool).await?.into_iter().collect();
+    Ok(list.into_iter().filter(|i| shown.contains(&i.id)).collect())
 }
 
 // ---------- Habillage commun ----------
@@ -355,7 +349,33 @@ fn public_status(a: &AppRow, in_maintenance: &HashSet<u64>) -> String {
     }
 }
 
+/// Rendu d'une page publique gardé 10 s : chaque visiteur ne relance pas la douzaine de requêtes.
+/// Le rendu ne dépend que de la page (pas du visiteur), le contrôle d'accès est fait avant.
+// ponytail: cache par processus, sans éviction (une entrée par page) ; chaque instance a le sien.
+type PageCache = HashMap<(u64, String), (std::time::Instant, String)>;
+static PAGE_CACHE: std::sync::LazyLock<std::sync::Mutex<PageCache>> = std::sync::LazyLock::new(Default::default);
+const PAGE_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+
 async fn render_status(pool: &MySqlPool, p: StatusPage, base: String) -> PageResult {
+    let key = (p.id, base.clone());
+    let hit = PAGE_CACHE
+        .lock()
+        .ok()
+        .and_then(|c| c.get(&key).filter(|(at, _)| at.elapsed() < PAGE_TTL).map(|(_, h)| h.clone()));
+    let html = match hit {
+        Some(h) => h,
+        None => {
+            let h = render_status_html(pool, p, base).await?;
+            if let Ok(mut c) = PAGE_CACHE.lock() {
+                c.insert(key, (std::time::Instant::now(), h.clone()));
+            }
+            h
+        }
+    };
+    Ok(HttpResponse::Ok().content_type("text/html; charset=utf-8").body(html))
+}
+
+async fn render_status_html(pool: &MySqlPool, p: StatusPage, base: String) -> Result<String, PageError> {
     let apps = page_apps(pool, &p).await?;
     let ids: HashSet<u64> = apps.iter().map(|a| a.id).collect();
     let in_mt: HashSet<u64> = crate::maintenance::active_apps(pool)
@@ -421,7 +441,7 @@ async fn render_status(pool: &MySqlPool, p: StatusPage, base: String) -> PageRes
         })
         .collect();
     let now = Utc::now();
-    render(PublicPage {
+    let page = PublicPage {
         maintenances: maintenance_views(pool, &ids).await?,
         active_incidents: active,
         recent_incidents: cards(pool, recent_list).await?,
@@ -438,6 +458,10 @@ async fn render_status(pool: &MySqlPool, p: StatusPage, base: String) -> PageRes
         updated_iso: iso(now),
         c,
         p,
+    };
+    page.render().map_err(|e| {
+        tracing::error!("template error: {e}");
+        PageError(ApiError::Internal)
     })
 }
 
@@ -610,12 +634,10 @@ async fn render_atom(
         xml(tr(&p.language, "incident_history")),
         updated.to_rfc3339()
     );
+    let ids: Vec<u64> = list.iter().map(|i| i.id).collect();
+    let mut last = crate::pages_incidents::last_updates(pool, &ids).await?;
     for i in list {
-        let last: Option<(String, String)> = sqlx::query_as("SELECT CAST(status AS CHAR), message FROM incident_updates WHERE incident_id = ? ORDER BY id DESC LIMIT 1")
-            .bind(i.id)
-            .fetch_optional(pool)
-            .await?;
-        let (status, message) = last.unwrap_or_default();
+        let (status, message) = last.remove(&i.id).unwrap_or_default();
         let _ = write!(
             out,
             "<entry>\n<title>[{}] {}</title>\n<id>{root}/incidents/{}</id>\n<link href=\"{root}/incidents/{}\"/>\n<published>{}</published>\n<updated>{}</updated>\n<summary>{}: {}</summary>\n</entry>\n",

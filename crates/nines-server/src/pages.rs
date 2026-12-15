@@ -265,17 +265,11 @@ pub async fn window_stats(
         .fetch_all(pool)
         .await?
     } else {
-        // Jours passés depuis les agrégats, aujourd'hui depuis la table brute (à jour à la seconde).
+        // Agrégats journaliers, aujourd'hui compris (tenus à jour à chaque check).
         sqlx::query_as(
             "SELECT app_id, CAST(SUM(up) AS SIGNED) AS up, CAST(SUM(total) AS SIGNED) AS total,
-                    CAST(ROUND(SUM(lsum) / NULLIF(SUM(lcount), 0)) AS SIGNED) AS avg_latency
-             FROM (
-                 SELECT app_id, up, total, latency_sum AS lsum, latency_count AS lcount
-                 FROM check_daily WHERE day >= UTC_DATE() - INTERVAL ? DAY AND day < UTC_DATE()
-                 UNION ALL
-                 SELECT app_id, SUM(status <> 'down'), COUNT(*), COALESCE(SUM(latency_ms), 0), COUNT(latency_ms)
-                 FROM checks WHERE checked_at >= UTC_DATE() GROUP BY app_id
-             ) t GROUP BY app_id",
+                    CAST(ROUND(SUM(latency_sum) / NULLIF(SUM(latency_count), 0)) AS SIGNED) AS avg_latency
+             FROM check_daily WHERE day >= UTC_DATE() - INTERVAL ? DAY GROUP BY app_id",
         )
         .bind(hours / 24)
         .fetch_all(pool)
@@ -306,14 +300,10 @@ pub async fn daily_uptime(
     pool: &MySqlPool,
     days: i64,
 ) -> Result<HashMap<u64, HashMap<NaiveDate, DayStat>>, sqlx::Error> {
-    // Jours passés : agrégats ; aujourd'hui : table brute (à jour à la seconde).
+    // Agrégats journaliers, aujourd'hui compris (tenus à jour à chaque check).
     let rows: Vec<DayBucket> = sqlx::query_as(
         "SELECT app_id, day, CAST(up AS SIGNED) AS up, CAST(degraded AS SIGNED) AS degraded, CAST(total AS SIGNED) AS total
-         FROM check_daily WHERE day >= UTC_DATE() - INTERVAL ? DAY AND day < UTC_DATE()
-         UNION ALL
-         SELECT app_id, DATE(checked_at) AS day, CAST(SUM(status <> 'down') AS SIGNED) AS up,
-                CAST(SUM(status = 'degraded') AS SIGNED) AS degraded, COUNT(*) AS total
-         FROM checks WHERE checked_at >= UTC_DATE() GROUP BY app_id, DATE(checked_at)",
+         FROM check_daily WHERE day >= UTC_DATE() - INTERVAL ? DAY",
     )
     .bind(days - 1)
     .fetch_all(pool)

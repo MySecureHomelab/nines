@@ -6,7 +6,7 @@ use sqlx::MySqlPool;
 use tracing::{error, info};
 
 use crate::monitors::{self, Clients, Outcome, Status, Target};
-use crate::{alerts, settings};
+use crate::alerts;
 
 #[derive(sqlx::FromRow)]
 struct DueApp {
@@ -235,7 +235,6 @@ async fn aggregate(tx: &mut sqlx::MySqlConnection, app_id: u64, location: u64, o
 }
 
 pub async fn record(pool: &MySqlPool, app_id: u64, location: u64, out: &Outcome) -> Result<(), sqlx::Error> {
-    let instance = &settings::load(pool).await?.instance_name;
     let mut tx = pool.begin().await?;
     let (failures, alert_after, prev_status): (u32, u8, String) =
         sqlx::query_as("SELECT consecutive_failures, alert_after, CAST(status AS CHAR) FROM apps WHERE id = ? FOR UPDATE")
@@ -310,7 +309,7 @@ pub async fn record(pool: &MySqlPool, app_id: u64, location: u64, out: &Outcome)
         latency_ms: out.latency_ms,
         error: out.error.as_deref(),
     };
-    alerts::on_check(&mut tx, app_id, instance, &check).await?;
+    alerts::on_check(&mut tx, app_id, &check).await?;
     tx.commit().await
 }
 

@@ -6,10 +6,12 @@ use actix_web::{
     http::StatusCode,
     web::{self, Bytes, Data},
 };
+use std::collections::HashMap;
+
 use askama::Template;
 use chrono::Utc;
 use serde::Deserialize;
-use sqlx::MySqlPool;
+use sqlx::{MySql, MySqlPool, QueryBuilder};
 
 use crate::error::ApiError;
 use crate::incidents::{self, Incident, NewIncident, STATUSES};
@@ -36,23 +38,56 @@ pub struct IncidentCard {
     pub last_message: String,
 }
 
+/// Ajoute `(?, ?, …)` lié aux `ids` : clause `IN` sûre (valeurs liées, jamais interpolées).
+pub fn push_in(qb: &mut QueryBuilder<MySql>, ids: &[u64]) {
+    qb.push("(");
+    let mut sep = qb.separated(", ");
+    for id in ids {
+        sep.push_bind(*id);
+    }
+    qb.push(")");
+}
+
+/// Dernière mise à jour (statut, message) de chaque incident, en une requête.
+pub async fn last_updates(pool: &MySqlPool, ids: &[u64]) -> Result<HashMap<u64, (String, String)>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut qb = QueryBuilder::new(
+        "SELECT incident_id, status, message FROM (
+             SELECT incident_id, CAST(status AS CHAR) AS status, message,
+                    ROW_NUMBER() OVER (PARTITION BY incident_id ORDER BY created_at DESC, id DESC) AS rn
+             FROM incident_updates WHERE incident_id IN ",
+    );
+    push_in(&mut qb, ids);
+    qb.push(") t WHERE rn = 1");
+    let rows: Vec<(u64, String, String)> = qb.build_query_as().fetch_all(pool).await?;
+    Ok(rows.into_iter().map(|(id, s, m)| (id, (s, m))).collect())
+}
+
 pub async fn cards(
     pool: &MySqlPool,
     list: Vec<Incident>,
 ) -> Result<Vec<IncidentCard>, sqlx::Error> {
+    if list.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<u64> = list.iter().map(|i| i.id).collect();
+    let mut qb = QueryBuilder::new(
+        "SELECT ia.incident_id, a.name FROM incident_apps ia JOIN apps a ON a.id = ia.app_id WHERE ia.incident_id IN ",
+    );
+    push_in(&mut qb, &ids);
+    qb.push(" ORDER BY a.name");
+    let rows: Vec<(u64, String)> = qb.build_query_as().fetch_all(pool).await?;
+    let mut apps_of: HashMap<u64, Vec<String>> = HashMap::new();
+    for (id, name) in rows {
+        apps_of.entry(id).or_default().push(name);
+    }
+    let mut last = last_updates(pool, &ids).await?;
     let mut out = Vec::with_capacity(list.len());
     for i in list {
-        let apps = incidents::affected(pool, i.id)
-            .await?
-            .into_iter()
-            .map(|a| a.name)
-            .collect();
-        let last: Option<String> =
-            sqlx::query_scalar("SELECT message FROM incident_updates WHERE incident_id = ? ORDER BY created_at DESC, id DESC LIMIT 1")
-                .bind(i.id)
-                .fetch_optional(pool)
-                .await?;
-        let last_message = last.unwrap_or_default();
+        let apps = apps_of.remove(&i.id).unwrap_or_default();
+        let last_message = last.remove(&i.id).map(|(_, m)| m).unwrap_or_default();
         out.push(IncidentCard {
             id: i.id,
             duration: human_duration(

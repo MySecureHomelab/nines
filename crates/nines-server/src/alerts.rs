@@ -33,7 +33,6 @@ struct AppState {
 pub async fn on_check(
     tx: &mut Transaction<'_, MySql>,
     app_id: u64,
-    instance: &str,
     c: &CheckResult<'_>,
 ) -> Result<(), sqlx::Error> {
     let app: AppState = sqlx::query_as(
@@ -62,7 +61,6 @@ pub async fn on_check(
         .await?;
 
     let mut ev = Event {
-        instance: instance.to_owned(),
         app_id: Some(app_id),
         app_name: app.name,
         app_url: app.url,
@@ -90,6 +88,7 @@ pub async fn on_check(
                     .bind(id)
                     .fetch_one(&mut **tx)
                     .await?;
+            ev.instance = crate::settings::instance_name(tx).await?;
             ev.event = "down".into();
             ev.alert_id = Some(id);
             ev.started_at = Some(started);
@@ -116,6 +115,7 @@ pub async fn on_check(
                     .bind(id)
                     .fetch_one(&mut **tx)
                     .await?;
+            ev.instance = crate::settings::instance_name(tx).await?;
             ev.event = "up".into();
             ev.alert_id = Some(id);
             ev.started_at = Some(started);

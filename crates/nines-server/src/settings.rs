@@ -26,6 +26,14 @@ pub struct Settings {
     pub sla_target: f64,
 }
 
+/// Nom de l'instance seul, lu au moment d'envoyer une alerte (pas à chaque check).
+pub async fn instance_name(conn: &mut sqlx::MySqlConnection) -> Result<String, sqlx::Error> {
+    let v: Option<String> = sqlx::query_scalar("SELECT `value` FROM settings WHERE `key` = 'instance_name'")
+        .fetch_optional(conn)
+        .await?;
+    Ok(v.unwrap_or_else(|| "nines".into()))
+}
+
 fn d_retention() -> u32 {
     30
 }
