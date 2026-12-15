@@ -3,7 +3,7 @@ use std::{env, sync::OnceLock};
 
 use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
-    aead::{Aead, AeadCore, OsRng},
+    aead::Aead,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
@@ -31,7 +31,9 @@ fn cipher() -> &'static Aes256Gcm {
 
 /// Sortie : base64(nonce 12 octets || ciphertext+tag).
 pub fn encrypt(plain: &str) -> String {
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let mut n = [0u8; 12];
+    getrandom::fill(&mut n).expect("os rng");
+    let nonce = Nonce::from(n);
     let ct = cipher()
         .encrypt(&nonce, plain.as_bytes())
         .expect("aes-gcm encrypt");
@@ -46,7 +48,7 @@ pub fn decrypt(blob: &str) -> Option<String> {
         return None;
     }
     let (nonce, ct) = raw.split_at(12);
-    let plain = cipher().decrypt(Nonce::from_slice(nonce), ct).ok()?;
+    let plain = cipher().decrypt(&Nonce::try_from(nonce).ok()?, ct).ok()?;
     String::from_utf8(plain).ok()
 }
 
