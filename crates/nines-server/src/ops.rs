@@ -119,9 +119,12 @@ pub async fn metrics(req: HttpRequest, pool: Data<MySqlPool>) -> HttpResponse {
     let rows: Vec<MetricRow> = match sqlx::query_as(
         "SELECT a.id, a.name, g.name AS group_name, CAST(a.status AS CHAR) AS status, a.enabled,
                 (SELECT latency_ms FROM checks c WHERE c.app_id = a.id ORDER BY c.id DESC LIMIT 1) AS latency_ms,
-                CAST(COALESCE((SELECT SUM(status <> 'down') FROM checks c WHERE c.app_id = a.id AND c.checked_at >= NOW() - INTERVAL 1 DAY), 0) AS SIGNED) AS up24,
-                (SELECT COUNT(*) FROM checks c WHERE c.app_id = a.id AND c.checked_at >= NOW() - INTERVAL 1 DAY) AS total24
-         FROM apps a LEFT JOIN app_groups g ON g.id = a.group_id ORDER BY a.id",
+                CAST(COALESCE(w.up24, 0) AS SIGNED) AS up24, COALESCE(w.total24, 0) AS total24
+         FROM apps a LEFT JOIN app_groups g ON g.id = a.group_id
+         -- Uptime 24 h de toutes les apps en un seul passage sur le brut (pas deux sous-requêtes par app).
+         LEFT JOIN (SELECT app_id, SUM(status <> 'down') AS up24, COUNT(*) AS total24
+                    FROM checks WHERE checked_at >= NOW() - INTERVAL 1 DAY GROUP BY app_id) w ON w.app_id = a.id
+         ORDER BY a.id",
     )
     .fetch_all(pool.get_ref())
     .await
