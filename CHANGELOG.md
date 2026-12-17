@@ -8,6 +8,42 @@ publishes it.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-17
+
+Status pages can be private, check history takes far less space, and public
+pages and `/metrics` get faster on large instances.
+
+### Added
+- Status pages: `is_private` option. A private page is visible only to a
+  signed-in admin; every other visitor gets `404` on all of its addresses
+  (page, incidents, Atom feed, JSON, embed, subscription form, logo, theme),
+  like an unknown slug. Served at `/` (default page or custom domain), it shows
+  an empty animated page with a `404` status and `noindex`. Existing
+  subscribers keep their confirm and unsubscribe links. Migration `0015`.
+
+### Changed
+- Retention: raw checks are kept 24 hours; after that only status changes are
+  kept, up to `retention_days`. `check_daily` is updated as each check is
+  written instead of being recomputed by the hourly housekeeping. The admin's
+  latest checks and `GET /api/apps/{id}/checks` show every check of the last
+  24 hours, then status changes only. Migration `0014` marks the status changes
+  of existing history and rebuilds the last 7 days of rollups: it can take a
+  while on a large `checks` table, and the next housekeeping run deletes the
+  older raw checks that are not status changes.
+
+### Performance
+- Public status pages are cached for 10 seconds, read the current day from the
+  daily rollups and load incidents in batches.
+- `/metrics` computes the 24-hour uptime in a single pass; the "Recent
+  failures" list uses a new index on `checks (status, checked_at)` (migration
+  `0016`).
+- The instance name is read only when an alert is sent, not on every check.
+
+### Security
+- Dependency updates: lettre 0.11.26, serde_json 1.0.157, rustls, aes-gcm
+  0.11. HTTP/2 support is dropped from the built-in server (actix-web without
+  default features); serve HTTP/2 from the reverse proxy.
+
 ## [1.1.0] - 2026-11-28
 
 The status page gains subscribers, monitors can run from several regions, alerting
@@ -131,7 +167,8 @@ First release.
   metrics, multi-instance scheduling on one database.
 - JSON API described by `openapi.yaml`, documentation in the GitHub wiki.
 
-[Unreleased]: https://github.com/MySecureHomelab/nines/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/MySecureHomelab/nines/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/MySecureHomelab/nines/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/MySecureHomelab/nines/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/MySecureHomelab/nines/compare/v0.1.0...v1.0.0
 [0.1.0]: https://github.com/MySecureHomelab/nines/releases/tag/v0.1.0
